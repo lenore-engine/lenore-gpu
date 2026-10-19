@@ -25,6 +25,7 @@ const Context = @import("context.zig").Context;
 // the application decides.
 pub const Pass = enum {
     compute,
+    indirect,
     atmosphere,
     shadow,
     depth,

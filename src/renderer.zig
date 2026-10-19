@@ -1274,7 +1274,7 @@ pub const Renderer = struct {
     // none: the renderer owns no texture cache and so cannot produce the black
     // image that stands in for an absent one. Composition does, through
     // `Lightmap.none`, and recording refuses to proceed until it has.
-    // Points the main pass at a settled probe field, or back at nothing. The
+    // Points the main pass at a field's fixed shown pair, or back at nothing. The
     // field outlives its installation; the light block's grid is what says
     // whether it is read. When no frame is in flight.
     pub fn setProbeField(self: *Renderer, field: ?*const probes.ProbeField) void {

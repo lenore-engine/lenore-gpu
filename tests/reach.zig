@@ -183,6 +183,9 @@ test "the device-facing surface is compiled" {
     _ = &gpu.ProbeField.init;
     _ = &gpu.ProbeField.deinit;
     _ = &gpu.ProbeField.settle;
+    _ = &gpu.ProbeField.prepare;
+    _ = &gpu.ProbeField.recordPreparation;
+    _ = &gpu.ProbeField.recordShown;
     _ = &gpu.ProbeField.shBuffer;
     _ = &gpu.ProbeField.momentBuffer;
 
