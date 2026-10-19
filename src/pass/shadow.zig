@@ -47,6 +47,8 @@ pub const bindings = [_]descriptors.Binding{
     // and the light: a comparison sampler can say whether something does, not
     // how far away it is.
     .{ .slot = 2, .name = "local_depths", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // The sun's map read the same way, for the same search.
+    .{ .slot = 3, .name = "sun_depths", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 
 pub const Sets = descriptors.Sets(&bindings);
@@ -375,6 +377,7 @@ pub const ShadowPass = struct {
             .{ .sampler = self.sampler, .image_view = self.map.view, .image_layout = pass.sampled_layout },
             .{ .sampler = self.sampler, .image_view = self.local.view, .image_layout = pass.sampled_layout },
             .{ .sampler = self.depth_sampler, .image_view = self.local.view, .image_layout = pass.sampled_layout },
+            .{ .sampler = self.depth_sampler, .image_view = self.map.view, .image_layout = pass.sampled_layout },
         };
         var writes: [bindings.len]vk.WriteDescriptorSet = undefined;
         for (&writes, bindings, &infos) |*write_, binding, *info| {

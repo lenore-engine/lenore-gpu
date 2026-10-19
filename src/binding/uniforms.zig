@@ -429,10 +429,11 @@ pub const SunShadow = extern struct {
     // that the host and the shader each state separately.
     light: u32,
 
-    // Reaching the sixteen-byte multiple the block is strided to. Named rather
-    // than left to the compiler so the shader's own padding field has something
-    // to match.
-    padding: u32 = 0,
+    // The tangent of the sun's angular radius, which sizes the penumbra: the
+    // map is orthographic with one scale for width and depth, so a caster a
+    // depth d in front of a point spreads its edge over tangent * d in the
+    // map's coordinates. Zero is the edge the filter alone gives.
+    source_tangent: f32,
 
     // A frame that casts no sun shadow. The matrix is never read at this
     // strength, on either side: the lookup returns before transforming anything,
@@ -442,6 +443,7 @@ pub const SunShadow = extern struct {
         .strength = 0,
         .normal_offset = 0,
         .light = 0,
+        .source_tangent = 0,
     };
 };
 
