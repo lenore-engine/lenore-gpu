@@ -435,6 +435,23 @@ pub const SunShadow = extern struct {
     // map's coordinates. Zero is the edge the filter alone gives.
     source_tangent: f32,
 
+    // The map baked before the last, which the lookup fades from after a
+    // bake: its matrix, its layer, and the share of the last bake, `layer`, in
+    // the result. One when there is no earlier map to fade from, and the lookup
+    // then reads only `layer`. The share grows with time since the bake.
+    previous_view_projection: Mat4 align(16),
+    current_share: f32,
+    layer: u32,
+    previous_layer: u32,
+    padding: u32 = 0,
+
+    // How far each map's lookup moves per unit of depth between a point and
+    // its caster, to follow the sun from the direction the map was baked for
+    // (`SunShadowFit.parallax`): x and y for `layer`, z and w for
+    // `previous_layer`. Zero for a map that is read at the sun it was baked
+    // for.
+    parallax: [4]f32 align(16),
+
     // A frame that casts no sun shadow. The matrix is never read at this
     // strength, on either side: the lookup returns before transforming anything,
     // and a bake is not recorded at all.
@@ -444,6 +461,11 @@ pub const SunShadow = extern struct {
         .normal_offset = 0,
         .light = 0,
         .source_tangent = 0,
+        .previous_view_projection = mat4(zm.identity()),
+        .current_share = 1,
+        .layer = 0,
+        .previous_layer = 0,
+        .parallax = .{ 0, 0, 0, 0 },
     };
 };
 

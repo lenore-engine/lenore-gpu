@@ -53,6 +53,10 @@ pub const bindings = [_]descriptors.Binding{
 
 pub const Sets = descriptors.Sets(&bindings);
 
+// The sun's map holds the bake before last beside the last, so the lookup can
+// fade from one to the other as the sun moves between re-bakes.
+pub const sun_layers = 2;
+
 // What a masked caster needs to run the cutoff test.
 //
 // Pushed rather than read out of the material array. Two floats against binding
@@ -217,7 +221,11 @@ pub const ShadowPass = struct {
     // kept so that `deinit` returns them to it rather than to whichever
     // allocator is in reach.
     allocator: Allocator,
+    // The sun's map, two layers: the one baked last and the one before it,
+    // which the lookup fades between while the sun moves (`sun_layers`).
     map: image.Image,
+    // One per layer of `map`, for rendering into it.
+    sun_views: [sun_layers]vk.ImageView,
     local: image.Image,
     // One per layer of `local`, for rendering into it a layer at a time.
     // `local.view` spans them all and is what the descriptor names.
@@ -254,8 +262,16 @@ pub const ShadowPass = struct {
             .format = format,
             .usage = attachment.depth_usage,
             .kind = .depth,
+            .shape = .{ .array_2d = sun_layers },
         });
         errdefer map.deinit();
+        var sun_views: [sun_layers]vk.ImageView = undefined;
+        var sun_views_created: usize = 0;
+        errdefer for (sun_views[0..sun_views_created]) |view| context.device.destroyImageView(view, null);
+        for (&sun_views, 0..) |*view, layer| {
+            view.* = try map.createLayerView(@intCast(layer));
+            sun_views_created += 1;
+        }
 
         var local = try image.Image.init(context, memory_allocator, .{
             .width = local_maps.map_size,
@@ -337,6 +353,7 @@ pub const ShadowPass = struct {
             .context = context,
             .allocator = allocator,
             .map = map,
+            .sun_views = sun_views,
             .local = local,
             .local_views = local_views,
             .local_layers = local_maps.layers,
@@ -364,6 +381,7 @@ pub const ShadowPass = struct {
         for (self.local_views) |view| device.destroyImageView(view, null);
         self.allocator.free(self.local_views);
         self.local.deinit();
+        for (self.sun_views) |view| device.destroyImageView(view, null);
         self.map.deinit();
         self.* = undefined;
     }
@@ -429,11 +447,13 @@ pub const ShadowPass = struct {
         return .{ .width = self.map.width, .height = self.map.height };
     }
 
-    // Opens the bake. Between this and `end` the caller records casters; with no
-    // caster recorded at all the map is left cleared, which reads as fully lit
+    // Opens the bake into one layer of the sun's map; the other keeps what it
+    // holds. Between this and `end` the caller records casters; with no caster
+    // recorded at all the layer is left cleared, which reads as fully lit
     // everywhere and is the correct content for a scene that casts nothing.
-    pub fn begin(self: *const ShadowPass, command_buffer: vk.CommandBuffer) void {
-        const barriers = beginBarriers(self.map.handle, 1);
+    pub fn begin(self: *const ShadowPass, command_buffer: vk.CommandBuffer, layer: u32) void {
+        std.debug.assert(layer < sun_layers);
+        const barriers = beginBarriers(self.map.handle, layer, 1);
         self.context.device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,
             .p_image_memory_barriers = &barriers,
@@ -445,7 +465,7 @@ pub const ShadowPass = struct {
         self.context.device.cmdSetViewport(command_buffer, 0, &.{pass.viewport(self.extent())});
         self.context.device.cmdSetScissor(command_buffer, 0, &.{pass.scissor(self.extent())});
 
-        const depth = depthAttachment(self.map.view);
+        const depth = depthAttachment(self.sun_views[layer]);
         self.context.device.cmdBeginRendering(command_buffer, &.{
             .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = self.extent() },
             .layer_count = 1,
@@ -456,10 +476,10 @@ pub const ShadowPass = struct {
         });
     }
 
-    pub fn end(self: *const ShadowPass, command_buffer: vk.CommandBuffer) void {
+    pub fn end(self: *const ShadowPass, command_buffer: vk.CommandBuffer, layer: u32) void {
         self.context.device.cmdEndRendering(command_buffer);
 
-        const barriers = endBarriers(self.map.handle, 1);
+        const barriers = endBarriers(self.map.handle, layer, 1);
         self.context.device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,
             .p_image_memory_barriers = &barriers,
@@ -473,7 +493,7 @@ pub const ShadowPass = struct {
     // `endLocal` the caller brackets each layer with `beginLayer` and
     // `endLayer`.
     pub fn beginLocal(self: *const ShadowPass, command_buffer: vk.CommandBuffer) void {
-        const barriers = beginBarriers(self.local.handle, self.local.shape.layerCount());
+        const barriers = beginBarriers(self.local.handle, 0, self.local.shape.layerCount());
         self.context.device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,
             .p_image_memory_barriers = &barriers,
@@ -503,7 +523,7 @@ pub const ShadowPass = struct {
     }
 
     pub fn endLocal(self: *const ShadowPass, command_buffer: vk.CommandBuffer) void {
-        const barriers = endBarriers(self.local.handle, self.local.shape.layerCount());
+        const barriers = endBarriers(self.local.handle, 0, self.local.shape.layerCount());
         self.context.device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,
             .p_image_memory_barriers = &barriers,
@@ -515,12 +535,12 @@ pub const ShadowPass = struct {
     }
 };
 
-fn depthRange(layers: u32) vk.ImageSubresourceRange {
+fn depthRange(first: u32, layers: u32) vk.ImageSubresourceRange {
     return .{
         .aspect_mask = .{ .depth_bit = true },
         .base_mip_level = 0,
         .level_count = 1,
-        .base_array_layer = 0,
+        .base_array_layer = first,
         .layer_count = layers,
     };
 }
@@ -529,8 +549,9 @@ fn depthRange(layers: u32) vk.ImageSubresourceRange {
 // previous frame's sampling of it. That is a write-after-read, and it is the
 // whole reason this barrier exists; the layout change is incidental, because
 // `undefined` as the old layout discards contents the clear is about to replace.
-// `layers` is the image's whole count: the barrier covers every layer.
-pub fn beginBarriers(handle: vk.Image, layers: u32) [1]vk.ImageMemoryBarrier2 {
+// The barrier covers `layers` layers from `first`, and only those: `undefined`
+// discards what it covers, so the sun's other layer is left out of it.
+pub fn beginBarriers(handle: vk.Image, first: u32, layers: u32) [1]vk.ImageMemoryBarrier2 {
     return .{.{
         .src_stage_mask = .{ .fragment_shader_bit = true },
         .src_access_mask = .{ .shader_read_bit = true },
@@ -541,14 +562,14 @@ pub fn beginBarriers(handle: vk.Image, layers: u32) [1]vk.ImageMemoryBarrier2 {
         .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
         .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
         .image = handle,
-        .subresource_range = depthRange(layers),
+        .subresource_range = depthRange(first, layers),
     }};
 }
 
 // Makes the bake's depth writes available to the main pass's sampler. Unlike the
 // camera's depth attachment, this one is stored: what it holds is the pass's
 // whole output rather than a by-product of drawing colour.
-pub fn endBarriers(handle: vk.Image, layers: u32) [1]vk.ImageMemoryBarrier2 {
+pub fn endBarriers(handle: vk.Image, first: u32, layers: u32) [1]vk.ImageMemoryBarrier2 {
     return .{.{
         .src_stage_mask = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
         .src_access_mask = .{ .depth_stencil_attachment_write_bit = true },
@@ -559,7 +580,7 @@ pub fn endBarriers(handle: vk.Image, layers: u32) [1]vk.ImageMemoryBarrier2 {
         .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
         .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
         .image = handle,
-        .subresource_range = depthRange(layers),
+        .subresource_range = depthRange(first, layers),
     }};
 }
 

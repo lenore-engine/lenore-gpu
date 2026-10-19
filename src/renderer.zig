@@ -1711,22 +1711,30 @@ pub const Renderer = struct {
     // is what `recordCasters` leaves when it is handed one.
     //
     // `sun_view_projection` is the fit the frame's sun block carries, the
-    // matrix the lookup reads back through.
+    // matrix the lookup reads back through, and `layer` the layer of the sun's
+    // map it is baked into. The first bake also clears the other layer, so
+    // neither is ever read in a layout no bake left it in.
     pub fn recordShadowBake(
         self: *Renderer,
         command_buffer: vk.CommandBuffer,
         shadow_bake: ShadowBake,
         sun_view_projection: uniforms.Mat4,
+        layer: u32,
         frame_plan: RecordPlan,
     ) void {
         if (shadow_bake != .rebake and self.shadow_valid) return;
 
-        self.shadows.begin(command_buffer);
+        if (!self.shadow_valid) {
+            const other: u32 = 1 - layer;
+            self.shadows.begin(command_buffer, other);
+            self.shadows.end(command_buffer, other);
+        }
+        self.shadows.begin(command_buffer, layer);
         // Every batch, not the visible ones: what a camera cannot see still
         // casts into what it can, and the fit this map was built for covers
         // the whole scene rather than the view.
         self.recordCasters(command_buffer, frame_plan.frame_index, frame_plan.casters, sun_view_projection);
-        self.shadows.end(command_buffer);
+        self.shadows.end(command_buffer, layer);
         self.shadow_valid = true;
         self.shadow_bakes += 1;
     }

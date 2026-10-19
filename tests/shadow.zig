@@ -113,13 +113,13 @@ test "the main pass sees two modes where the bake sees three" {
 test "the bake is ordered after the previous frame's sampling and before the next" {
     const handle: vk.Image = .null_handle;
 
-    const opening = shadow.beginBarriers(handle, 1)[0];
+    const opening = shadow.beginBarriers(handle, 0, 1)[0];
     try testing.expect(opening.src_stage_mask.fragment_shader_bit);
     try testing.expect(opening.src_access_mask.shader_read_bit);
     try testing.expect(opening.dst_access_mask.depth_stencil_attachment_write_bit);
     try testing.expectEqual(vk.ImageLayout.depth_attachment_optimal, opening.new_layout);
 
-    const closing = shadow.endBarriers(handle, 1)[0];
+    const closing = shadow.endBarriers(handle, 0, 1)[0];
     try testing.expect(closing.src_access_mask.depth_stencil_attachment_write_bit);
     try testing.expect(closing.dst_stage_mask.fragment_shader_bit);
     try testing.expect(closing.dst_access_mask.shader_read_bit);
@@ -154,9 +154,23 @@ test "the map is cleared to the far plane and kept" {
 test "the local array's barriers cover every layer" {
     const handle: vk.Image = .null_handle;
     for ([_]u32{ 1, 6, 24 }) |layers| {
-        for ([_]vk.ImageMemoryBarrier2{ shadow.beginBarriers(handle, layers)[0], shadow.endBarriers(handle, layers)[0] }) |barrier| {
+        for ([_]vk.ImageMemoryBarrier2{ shadow.beginBarriers(handle, 0, layers)[0], shadow.endBarriers(handle, 0, layers)[0] }) |barrier| {
             try testing.expectEqual(@as(u32, 0), barrier.subresource_range.base_array_layer);
             try testing.expectEqual(layers, barrier.subresource_range.layer_count);
+        }
+    }
+}
+
+// The sun's bake writes one layer and discards it on the way in, so its
+// barriers have to stop at that layer: reaching the other would throw away the
+// map the lookup is fading from.
+test "a sun bake's barriers cover its layer alone" {
+    const handle: vk.Image = .null_handle;
+    for (0..shadow.sun_layers) |index| {
+        const layer: u32 = @intCast(index);
+        for ([_]vk.ImageMemoryBarrier2{ shadow.beginBarriers(handle, layer, 1)[0], shadow.endBarriers(handle, layer, 1)[0] }) |barrier| {
+            try testing.expectEqual(layer, barrier.subresource_range.base_array_layer);
+            try testing.expectEqual(@as(u32, 1), barrier.subresource_range.layer_count);
         }
     }
 }
