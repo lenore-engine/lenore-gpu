@@ -564,7 +564,8 @@ fn supportsRequiredFeatures(
     instance.getPhysicalDeviceFeatures2(physical_device, &features);
 
     const core = features.features;
-    if (core.sampler_anisotropy != .true or
+    if (core.depth_bias_clamp != .true or
+        core.sampler_anisotropy != .true or
         core.sample_rate_shading != .true or
         core.texture_compression_bc != .true or
         core.shader_storage_image_extended_formats != .true or
@@ -674,6 +675,7 @@ fn createDevice(instance: Instance, candidate: DeviceCandidate) InstanceWrapper.
     const features = vk.PhysicalDeviceFeatures2{
         .p_next = @ptrCast(&vulkan_11),
         .features = .{
+            .depth_bias_clamp = .true,
             .sampler_anisotropy = .true,
             .sample_rate_shading = .true,
             .texture_compression_bc = .true,

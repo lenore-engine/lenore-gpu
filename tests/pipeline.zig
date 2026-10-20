@@ -117,12 +117,12 @@ test "scene culling is dynamic and fullscreen culling is fixed off" {
     try testing.expectEqualSlices(
         vk.DynamicState,
         &[_]vk.DynamicState{ .viewport, .scissor, .cull_mode, .front_face },
-        gpu.Pipeline.dynamicStates(.dynamic),
+        gpu.Pipeline.dynamicStates(.dynamic, null),
     );
     try testing.expectEqualSlices(
         vk.DynamicState,
         &[_]vk.DynamicState{ .viewport, .scissor },
-        gpu.Pipeline.dynamicStates(.{ .fixed = .{} }),
+        gpu.Pipeline.dynamicStates(.{ .fixed = .{} }, null),
     );
 
     const fixed_back = gpu.Pipeline.rasterizationState(.{ .fixed = .{ .back_bit = true } }, null);
@@ -327,4 +327,20 @@ test "a described vertex input reaches the pipeline unchanged" {
     // Nothing reads a buffer through `none`, which is what a fullscreen stage
     // declares.
     try testing.expectEqual(0, gpu.PipelineVertexInput.none.binding_count);
+}
+
+test "dynamic depth bias composes with fixed and dynamic culling" {
+    for ([_]gpu.Pipeline.Culling{ .{ .fixed = .{} }, .dynamic }) |culling| {
+        const states = gpu.Pipeline.dynamicStates(culling, .dynamic);
+        try testing.expectEqual(vk.DynamicState.depth_bias, states[states.len - 1]);
+        try testing.expectEqualSlices(vk.DynamicState, gpu.Pipeline.dynamicStates(culling, null), states[0 .. states.len - 1]);
+        const raster = gpu.Pipeline.rasterizationState(culling, .dynamic);
+        try testing.expectEqual(vk.Bool32.true, raster.depth_bias_enable);
+        const fixed: gpu.Pipeline.DepthBias = .{ .fixed = .{ .constant = 1, .slope = 2 } };
+        try testing.expectEqualSlices(vk.DynamicState, gpu.Pipeline.dynamicStates(culling, null), gpu.Pipeline.dynamicStates(culling, fixed));
+        const fixed_raster = gpu.Pipeline.rasterizationState(culling, fixed);
+        try testing.expectEqual(@as(f32, 1), fixed_raster.depth_bias_constant_factor);
+        try testing.expectEqual(@as(f32, 2), fixed_raster.depth_bias_slope_factor);
+        try testing.expectEqual(@as(f32, 0), fixed_raster.depth_bias_clamp);
+    }
 }

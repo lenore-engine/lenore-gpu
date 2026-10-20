@@ -117,8 +117,8 @@ pub const Stages = struct {
     fragment: ?Stage = null,
 };
 
-// The two factors the rasterizer offsets a fragment's depth by, held together
-// because neither is meaningful without depth bias being enabled at all. Null
+// The factors the rasterizer offsets a fragment's depth by, held together
+// because the factors need depth bias enabled to have an effect. Null
 // in `Config` is the disabled state, so there is no enable flag beside values
 // that would then be ignored.
 //
@@ -134,9 +134,14 @@ pub const Stages = struct {
 // attachment the same section defines per primitive as 2^(e - n), where e is the
 // maximum exponent over the z values the primitive spans; there is no single
 // minimum resolvable difference for such an attachment.
-pub const DepthBias = struct {
-    constant: f32 = 0,
-    slope: f32,
+pub const DepthBias = union(enum) {
+    fixed: struct {
+        constant: f32 = 0,
+        slope: f32,
+    },
+    // The pass supplies all three values before drawing, so one pipeline can
+    // serve maps whose projections need different clamps.
+    dynamic,
 };
 
 // Cull mode is fixed for a pass whose geometry does not vary by material and
@@ -404,12 +409,16 @@ pub fn rasterizationState(
         },
         .front_face = .counter_clockwise,
         .depth_bias_enable = if (bias == null) .false else .true,
-        .depth_bias_constant_factor = if (bias) |values| values.constant else 0,
-        // Unclamped. A clamp bounds the offset a steep primitive receives, and
-        // what it is worth cannot be settled without a scene steep enough to
-        // need one.
+        .depth_bias_constant_factor = if (bias) |state| switch (state) {
+            .fixed => |values| values.constant,
+            .dynamic => 0,
+        } else 0,
+        // Fixed bias is unclamped; dynamic bias takes the pass's clamp.
         .depth_bias_clamp = 0,
-        .depth_bias_slope_factor = if (bias) |values| values.slope else 0,
+        .depth_bias_slope_factor = if (bias) |state| switch (state) {
+            .fixed => |values| values.slope,
+            .dynamic => 0,
+        } else 0,
         .line_width = 1,
     };
 }
@@ -424,13 +433,18 @@ const fixed_dynamic_states = [_]vk.DynamicState{ .viewport, .scissor };
 const facing_dynamic_states = fixed_dynamic_states ++
     [_]vk.DynamicState{ .cull_mode, .front_face };
 
+const bias_dynamic_states = fixed_dynamic_states ++ [_]vk.DynamicState{.depth_bias};
+const facing_bias_dynamic_states = facing_dynamic_states ++ [_]vk.DynamicState{.depth_bias};
+
 // A fixed pipeline ignores the cull mode and winding left by an earlier dynamic
 // draw. A dynamic one must receive `vkCmdSetCullMode` and `vkCmdSetFrontFace`
-// before each draw whose state can differ.
-pub fn dynamicStates(culling: Culling) []const vk.DynamicState {
+// before each draw whose state can differ. Dynamic bias likewise requires
+// `vkCmdSetDepthBias` before drawing into a map with a different clamp.
+pub fn dynamicStates(culling: Culling, bias: ?DepthBias) []const vk.DynamicState {
+    const dynamic_bias = if (bias) |state| state == .dynamic else false;
     return switch (culling) {
-        .fixed => &fixed_dynamic_states,
-        .dynamic => &facing_dynamic_states,
+        .fixed => if (dynamic_bias) &bias_dynamic_states else &fixed_dynamic_states,
+        .dynamic => if (dynamic_bias) &facing_bias_dynamic_states else &facing_dynamic_states,
     };
 }
 
@@ -500,7 +514,7 @@ pub fn create(context: *const Context, config: Config) CreateError!vk.Pipeline {
         .blend_constants = .{ 0, 0, 0, 0 },
     };
 
-    const dynamic_states = dynamicStates(config.culling);
+    const dynamic_states = dynamicStates(config.culling, config.depth_bias);
     const dynamic_state = vk.PipelineDynamicStateCreateInfo{
         .dynamic_state_count = @intCast(dynamic_states.len),
         .p_dynamic_states = dynamic_states.ptr,

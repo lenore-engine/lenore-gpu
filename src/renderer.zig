@@ -1720,16 +1720,17 @@ pub const Renderer = struct {
         shadow_bake: ShadowBake,
         sun_view_projection: uniforms.Mat4,
         layer: u32,
+        bias_clamp: f32,
         frame_plan: RecordPlan,
     ) void {
         if (shadow_bake != .rebake and self.shadow_valid) return;
 
         if (!self.shadow_valid) {
             const other: u32 = 1 - layer;
-            self.shadows.begin(command_buffer, other);
+            self.shadows.begin(command_buffer, other, bias_clamp);
             self.shadows.end(command_buffer, other);
         }
-        self.shadows.begin(command_buffer, layer);
+        self.shadows.begin(command_buffer, layer, bias_clamp);
         // Every batch, not the visible ones: what a camera cannot see still
         // casts into what it can, and the fit this map was built for covers
         // the whole scene rather than the view.

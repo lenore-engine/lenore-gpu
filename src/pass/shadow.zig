@@ -155,7 +155,14 @@ pub fn vertexInput(skinned: bool) pipeline.VertexInput {
 // offset on the next. The constant half of the defence is carried instead by the
 // normal offset, which `SunShadowSettings.normalOffsetWorld` derives from the
 // map's own texel size and which the lookup applies.
-const depth_bias: pipeline.DepthBias = .{ .slope = 2 };
+const slope_bias: f32 = 2;
+
+// Set per bake rather than in the pipeline, because the sun and the local maps
+// need different clamps. At a low sun, faces nearly parallel to its rays get a
+// slope offset large enough to detach the shadow from its caster's base, so the
+// sun caps the offset in world units; the local maps keep it unclamped, since
+// their perspective depth has no single world-unit scale to cap it by.
+pub const depth_bias: pipeline.DepthBias = .dynamic;
 
 // No culling, for the corpus rather than for a preference. A glTF scene is full
 // of open single-sided surfaces, cloth and leaves and shells modelled without a
@@ -451,8 +458,9 @@ pub const ShadowPass = struct {
     // holds. Between this and `end` the caller records casters; with no caster
     // recorded at all the layer is left cleared, which reads as fully lit
     // everywhere and is the correct content for a scene that casts nothing.
-    pub fn begin(self: *const ShadowPass, command_buffer: vk.CommandBuffer, layer: u32) void {
+    pub fn begin(self: *const ShadowPass, command_buffer: vk.CommandBuffer, layer: u32, bias_clamp: f32) void {
         std.debug.assert(layer < sun_layers);
+        self.context.device.cmdSetDepthBias(command_buffer, 0, bias_clamp, slope_bias);
         const barriers = beginBarriers(self.map.handle, layer, 1);
         self.context.device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,
@@ -493,6 +501,7 @@ pub const ShadowPass = struct {
     // `endLocal` the caller brackets each layer with `beginLayer` and
     // `endLayer`.
     pub fn beginLocal(self: *const ShadowPass, command_buffer: vk.CommandBuffer) void {
+        self.context.device.cmdSetDepthBias(command_buffer, 0, 0, slope_bias);
         const barriers = beginBarriers(self.local.handle, 0, self.local.shape.layerCount());
         self.context.device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,

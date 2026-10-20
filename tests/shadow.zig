@@ -191,3 +191,8 @@ test "the bake's push block is the matrix then the mask, under one range for bot
     // Vulkan specification, Limits: maxPushConstantsSize is at least 128.
     try testing.expect(range.size <= 128);
 }
+
+test "shadow pipelines take depth bias from each bake" {
+    try testing.expectEqual(gpu.Pipeline.DepthBias.dynamic, shadow.depth_bias);
+    try testing.expect(std.mem.indexOfScalar(vk.DynamicState, gpu.Pipeline.dynamicStates(.{ .fixed = .{} }, shadow.depth_bias), .depth_bias) != null);
+}
