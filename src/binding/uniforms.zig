@@ -331,7 +331,10 @@ pub const DebugView = enum(u32) {
 
 pub const Debug = extern struct {
     view: DebugView align(16) = .shaded,
-    padding: [3]u32 = .{ 0, 0, 0 },
+    // Temporary: bits that switch parts of the probe lookup off, for
+    // isolating an artefact (`probe_test_*` in probe_field.slang).
+    probe_test: u32 = 0,
+    padding: [2]u32 = .{ 0, 0 },
 };
 
 // A glow the background draws around each directional light's disc: the
@@ -347,6 +350,94 @@ pub const Halo = extern struct {
     narrow_degrees: f32 = 1,
     wide: f32 = 0,
     wide_degrees: f32 = 8,
+};
+
+// The low cloud layer the background draws, a slab over the planet's curve
+// filled from the scene set's weather map and two noise volumes
+// (`object/cloud_map.zig`). Metres and the world's axes, +Y up, the ground at
+// height zero. A `period` of zero draws no clouds, the default.
+//
+// The weather map repeats every `period` metres in X and Z; `offset` is where
+// its corner is, in metres, which the application moves with the wind, and
+// the volumes move with it. Its red channel is spread uniformly, so `cover`
+// is the share of the sky under cloud; its green is the kind of cloud, from a
+// flat layer to a heap filling the whole `thickness` above `base`. The shape
+// volume repeats every `shape_period` metres and the detail volume every
+// `detail_period`; the flow volume every half `shape_period`.
+//
+// `wind` is the direction the layer drifts in, of unit length, along which
+// the map is read `stretch` times longer and the tops lean `shear` metres
+// downwind of the base. `wisps` is the share of the clouds that are ragged,
+// by the map's blue, which is spread uniformly like its red; a ragged cloud
+// is combed downwind into threads up to `wisp_reach` metres long, which the
+// flow bends.
+//
+// `fog_density` is the extinction per metre of a haze at the ground, beyond
+// the atmosphere's own, falling off exponentially with `fog_height` metres;
+// the clouds are seen through it, coloured as the sky behind them. Zero is
+// none, the default.
+//
+// `sun` is the light arriving at the layer from `toward_sun`, colour times
+// irradiance: not the light block's sun, which is what reaches the ground
+// and is gone at sunset while the layer is still lit. `haze` is the air's
+// mean extinction per metre between the ground and the layer, which the
+// cloud is seen through. Both come from the application's atmosphere, at
+// the layer's height (`lenore-scene`'s `clouds.layerLight`).
+pub const Clouds = extern struct {
+    offset: [2]f32 align(16) = .{ 0, 0 },
+    period: f32 = 0,
+    cover: f32 = 0.4,
+    // Fair-weather cumulus: bases about 1.2 km up, heaps wider than tall.
+    base: f32 = 1200,
+    thickness: f32 = 800,
+    // Extinction per metre at full density. Hess et al. (1998), as Hillaire
+    // quotes them in the 2016 Frostbite course notes, measured 0.05 to 0.12
+    // for cumulus; the low end, since the noise rarely reaches full density.
+    density: f32 = 0.05,
+    shape_period: f32 = 4000,
+    sun: [3]f32 = .{ 0, 0, 0 },
+    planet_radius: f32 = 6.36e6,
+    toward_sun: [3]f32 = .{ 0, 1, 0 },
+    // The engine's frame count, which turns where the march starts so the
+    // temporal resolve averages its steps away. The engine writes it.
+    frame: u32 = 0,
+    haze: [3]f32 = .{ 0, 0, 0 },
+    detail_period: f32 = 300,
+    wisps: f32 = 0.5,
+    wisp_reach: f32 = 200,
+    fog_density: f32 = 0,
+    fog_height: f32 = 1500,
+    wind: [2]f32 = .{ 1, 0 },
+    stretch: f32 = 1,
+    shear: f32 = 0,
+};
+
+// The high cloud sheet, drawn once per background pixel from a mipmapped
+// map and fine fibres. Bend rows hold (kx, ky, amplitude, phase), three
+// octaves of six; zero amplitudes leave psi equal to across-wind distance. Metres, +Y up; period
+// zero is off. Offset is along and across the unit wind, and macro_period
+// places the cover and kind on a larger tile.
+// Optical depths choose a thin sheet by eye, to be judged. Sun and haze
+// come from layerLight at altitude, as for Clouds.
+pub const HighClouds = extern struct {
+    offset: [2]f32 align(16) = .{ 0, 0 },
+    period: f32 = 0,
+    cover: f32 = 0.5,
+    altitude: f32 = 9000,
+    cirrus_depth: f32 = 0.3,
+    sheet_depth: f32 = 0.15,
+    sheet: f32 = 0.3,
+    wind: [2]f32 = .{ 1, 0 },
+    macro_period: f32 = 173000,
+    planet_radius: f32 = 6.36e6,
+    sun: [3]f32 = .{ 0, 0, 0 },
+    padding_sun: f32 = 0,
+    haze: [3]f32 = .{ 0, 0, 0 },
+    padding_haze: f32 = 0,
+    fibre_period: [2]f32 = .{ 8000, 2000 },
+    fibre_contrast: f32 = 0.35,
+    padding_fibres: f32 = 0,
+    bend: [18][4]f32 = @splat(.{ 0, 0, 0, 0 }),
 };
 
 // The light block, read by every shaded fragment.
@@ -373,6 +464,8 @@ pub const Lights = extern struct {
     probe_grid: ProbeGrid,
     debug: Debug,
     halo: Halo,
+    clouds: Clouds,
+    high_clouds: HighClouds,
 
     // Write a frame's lights into the block.
     //
@@ -396,20 +489,57 @@ pub const Lights = extern struct {
     }
 };
 
-// The sun's fit, read by the bake and by the lookup through the same binding:
-// both transform by one matrix, so they take it from one block.
+// The sun's cascades, read by the lookup. The bake takes the matrix it draws
+// through as a push constant, from the same fit.
 //
 // Not lanes added to the light it shadows. The bake binds no light array at all,
-// and a scene with several directional lights has at most one map, so folding
-// these fields into `Light` would put them on every entry to be read on one.
+// and a scene with several directional lights has at most one sun shadow, so
+// folding these fields into `Light` would put them on every entry to be read
+// on one.
+//
+// One array per quantity rather than an array of cascade records: a scalar per
+// cascade packs into one vector of four, where a record would round each
+// cascade's scalars up to their own vectors. The fourth lane is unused.
+pub const max_sun_cascades = 3;
+
 pub const SunShadow = extern struct {
-    // World space to the sun's clip space, from `SunShadowFit` in lenore-scene.
+    // World space to each cascade's clip space, from `SunShadowFit` in
+    // lenore-scene, nearest first.
     //
-    // `vulkanClip` is not applied to it, unlike the camera's. The bake
-    // rasterizes through this matrix and the lookup turns its own product with
-    // it into texture coordinates, so a flip on one side has to be matched on
-    // the other; leaving it out of both is what makes the two cancel.
-    view_projection: Mat4 align(16),
+    // `vulkanClip` is not applied, unlike the camera's. The bake rasterizes
+    // through these matrices and the lookup turns its own product with them
+    // into texture coordinates, so a flip on one side has to be matched on the
+    // other; leaving it out of both is what makes the two cancel.
+    view_projections: [max_sun_cascades]Mat4 align(16),
+
+    // Each cascade's map before its last bake, faded from for a second after
+    // it; the same as the newer one when there is nothing to fade from.
+    previous_view_projections: [max_sun_cascades]Mat4 align(16),
+
+    // How far each map's lookup moves per unit of depth between a point and
+    // its caster, to follow the sun from the direction the map was baked for
+    // (`SunShadowFit.parallax`): x and y for the newer map, z and w for the
+    // older. Zero for a map read at the sun it was baked for.
+    parallax: [max_sun_cascades][4]f32 align(16),
+
+    // The newer map's share of each cascade's lookup, one with nothing to
+    // fade from.
+    shares: [4]f32 align(16),
+    // The layers of the newer and the older map in the cascade's image.
+    layers: [4]u32 align(16),
+    previous_layers: [4]u32 align(16),
+    // Which image each cascade is in: 0 the fine one, 1 the coarse one.
+    images: [4]u32 align(16),
+    // One texel of each cascade's map in the map's own coordinates.
+    texels: [4]f32 align(16),
+    // How far each cascade's lookup is pushed off the surface along its
+    // normal, in world units: `SunShadowSettings.normalOffsetWorld` through
+    // that cascade's texel.
+    normal_offsets: [4]f32 align(16),
+    // Each cascade's depth span over its width. A penumbra is sized by a
+    // depth difference in the map's coordinates, and a cascade is deeper than
+    // it is wide, so this turns it into the map's lateral coordinates.
+    depth_ratios: [4]f32 align(16),
 
     // How much of the sun's direct term a shadowed surface loses, in [0, 1],
     // which `SunShadowSettings.clampedStrength` is what holds it to. Zero is the
@@ -417,55 +547,38 @@ pub const SunShadow = extern struct {
     // shadow and a shadow of no strength are the same picture.
     strength: f32,
 
-    // How far the lookup point is pushed off the surface along its normal, in
-    // world units. `SunShadowSettings.normalOffsetWorld` converts the authored
-    // texel count through the fit's own texel size, so it follows scene scale
-    // and map resolution without being retuned.
-    normal_offset: f32,
-
-    // Which entry of the light block this map was baked for. A fit is built from
-    // one direction, so exactly one light can be shadowed through it, and naming
-    // the index here is what keeps the pairing from being an ordering convention
-    // that the host and the shader each state separately.
+    // Which entry of the light block the maps were baked for. A fit is built
+    // from one direction, so exactly one light can be shadowed through it, and
+    // naming the index here is what keeps the pairing from being an ordering
+    // convention that the host and the shader each state separately.
     light: u32,
 
-    // The tangent of the sun's angular radius, which sizes the penumbra: the
-    // map is orthographic with one scale for width and depth, so a caster a
-    // depth d in front of a point spreads its edge over tangent * d in the
-    // map's coordinates. Zero is the edge the filter alone gives.
+    // The tangent of the sun's angular radius, which sizes the penumbra: a
+    // caster a depth d in front of a point spreads its edge over tangent * d.
+    // Zero is the edge the filter alone gives.
     source_tangent: f32,
 
-    // The map baked before the last, which the lookup fades from after a
-    // bake: its matrix, its layer, and the share of the last bake, `layer`, in
-    // the result. One when there is no earlier map to fade from, and the lookup
-    // then reads only `layer`. The share grows with time since the bake.
-    previous_view_projection: Mat4 align(16),
-    current_share: f32,
-    layer: u32,
-    previous_layer: u32,
-    padding: u32 = 0,
+    // How many cascades the lookup may read, nearest first. A cascade not yet
+    // baked ends the list, so a point past the ones read is lit.
+    count: u32,
 
-    // How far each map's lookup moves per unit of depth between a point and
-    // its caster, to follow the sun from the direction the map was baked for
-    // (`SunShadowFit.parallax`): x and y for `layer`, z and w for
-    // `previous_layer`. Zero for a map that is read at the sun it was baked
-    // for.
-    parallax: [4]f32 align(16),
-
-    // A frame that casts no sun shadow. The matrix is never read at this
-    // strength, on either side: the lookup returns before transforming anything,
-    // and a bake is not recorded at all.
+    // A frame that casts no sun shadow. The matrices are never read at this
+    // strength: the lookup returns before transforming anything.
     pub const off: SunShadow = .{
-        .view_projection = mat4(zm.identity()),
+        .view_projections = @splat(mat4(zm.identity())),
+        .previous_view_projections = @splat(mat4(zm.identity())),
+        .parallax = @splat(.{ 0, 0, 0, 0 }),
+        .shares = @splat(1),
+        .layers = @splat(0),
+        .previous_layers = @splat(0),
+        .images = @splat(0),
+        .texels = @splat(0),
+        .normal_offsets = @splat(0),
+        .depth_ratios = @splat(1),
         .strength = 0,
-        .normal_offset = 0,
         .light = 0,
         .source_tangent = 0,
-        .previous_view_projection = mat4(zm.identity()),
-        .current_share = 1,
-        .layer = 0,
-        .previous_layer = 0,
-        .parallax = .{ 0, 0, 0, 0 },
+        .count = 0,
     };
 };
 

@@ -49,13 +49,42 @@ pub const bindings = [_]descriptors.Binding{
     .{ .slot = 2, .name = "local_depths", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     // The sun's map read the same way, for the same search.
     .{ .slot = 3, .name = "sun_depths", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // The coarse cascades' maps, both ways.
+    .{ .slot = 4, .name = "sun_coarse_map", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    .{ .slot = 5, .name = "sun_coarse_depths", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // Each sun layer's least and greatest depth over blocks of `bound_block`
+    // texels, which settle a blocker search whose answer is all or nothing
+    // (`shadow_bounds.slang`), for each image.
+    .{ .slot = 6, .name = "sun_bounds", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    .{ .slot = 7, .name = "sun_coarse_bounds", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
+
+// The side of the block one bound covers, in texels of the sun's maps. Wider
+// than the 51 texels the widest search reads, so any search lies over at most
+// two blocks along each axis. Both sun maps must be multiples of it.
+pub const bound_block: u32 = 64;
+// Each of the two steps that make the bounds reduces blocks of this side.
+const bound_step: u32 = 8;
+const bounds_format: vk.Format = .r32g32_sfloat;
+
+// The bounds steps' own set: what a step reads, a sun layer's depth through a
+// per-layer view or the first step's image.
+const bounds_bindings = [_]descriptors.Binding{
+    .{ .slot = 0, .name = "source", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+};
+const BoundsSets = descriptors.Sets(&bounds_bindings);
 
 pub const Sets = descriptors.Sets(&bindings);
 
-// The sun's map holds the bake before last beside the last, so the lookup can
-// fade from one to the other as the sun moves between re-bakes.
+// The sun's maps hold each cascade's bake before last beside the last, so the
+// lookup can fade from one to the other. The near cascade has the fine image
+// to itself; the middle and far ones take two layers each of the coarse one,
+// which is a quarter of the fine one's area per layer.
 pub const sun_layers = 2;
+pub const sun_coarse_layers = 4;
+
+// Which of the two sun images a bake writes.
+pub const SunImage = enum { fine, coarse };
 
 // What a masked caster needs to run the cutoff test.
 //
@@ -188,6 +217,12 @@ pub const Shader = struct {
     vertex_entry: [*:0]const u8,
     skinned_vertex_entry: [*:0]const u8,
     masked_fragment_entry: [*:0]const u8,
+    // `shadow_bounds.slang`, a module of its own: the first step from depth,
+    // the second from the first's bounds.
+    bounds_spirv: []const u32,
+    bounds_vertex_entry: [*:0]const u8,
+    depth_bounds_fragment_entry: [*:0]const u8,
+    bounds_fragment_entry: [*:0]const u8,
 };
 
 pub const InitError = error{
@@ -228,11 +263,14 @@ pub const ShadowPass = struct {
     // kept so that `deinit` returns them to it rather than to whichever
     // allocator is in reach.
     allocator: Allocator,
-    // The sun's map, two layers: the one baked last and the one before it,
-    // which the lookup fades between while the sun moves (`sun_layers`).
+    // The sun's near map, two layers: the one baked last and the one before
+    // it, which the lookup fades between (`sun_layers`).
     map: image.Image,
     // One per layer of `map`, for rendering into it.
     sun_views: [sun_layers]vk.ImageView,
+    // The middle and far cascades' maps, two layers each.
+    coarse: image.Image,
+    coarse_views: [sun_coarse_layers]vk.ImageView,
     local: image.Image,
     // One per layer of `local`, for rendering into it a layer at a time.
     // `local.view` spans them all and is what the descriptor names.
@@ -247,17 +285,38 @@ pub const ShadowPass = struct {
     pipelines: [variant_count]vk.Pipeline,
     sets: Sets,
 
+    // The sun layers' bounds, one image per sun image with a layer for each of
+    // its layers, rewritten by `end` after every bake.
+    bounds: image.Image,
+    bounds_views: [sun_layers]vk.ImageView,
+    coarse_bounds: image.Image,
+    coarse_bounds_views: [sun_coarse_layers]vk.ImageView,
+    // The first step's result, an eighth of each sun image's side, reused by
+    // every bake of that image.
+    step: image.Image,
+    coarse_step: image.Image,
+    bounds_module: vk.ShaderModule,
+    bounds_layout: vk.PipelineLayout,
+    depth_bounds_pipeline: vk.Pipeline,
+    bounds_pipeline: vk.Pipeline,
+    // The fine image's layers first, then the coarse one's, then the two
+    // step images.
+    bounds_sets: BoundsSets,
+
     pub fn init(
         context: *const Context,
         memory_allocator: *memory.MemoryAllocator,
         allocator: Allocator,
         map_size: u32,
+        coarse_size: u32,
         local_maps: LocalMaps,
         layouts: Layouts,
         shader: Shader,
     ) InitError!ShadowPass {
         const limit = context.properties.limits.max_image_dimension_2d;
         if (map_size == 0 or map_size > limit) return error.MapSizeUnsupported;
+        if (coarse_size == 0 or coarse_size > limit) return error.MapSizeUnsupported;
+        if (map_size % bound_block != 0 or coarse_size % bound_block != 0) return error.MapSizeUnsupported;
         if (local_maps.map_size == 0 or local_maps.map_size > limit) return error.MapSizeUnsupported;
         if (local_maps.layers > uniforms.max_shadow_layers) return error.LocalLayersUnsupported;
 
@@ -278,6 +337,23 @@ pub const ShadowPass = struct {
         for (&sun_views, 0..) |*view, layer| {
             view.* = try map.createLayerView(@intCast(layer));
             sun_views_created += 1;
+        }
+
+        var coarse = try image.Image.init(context, memory_allocator, .{
+            .width = coarse_size,
+            .height = coarse_size,
+            .format = format,
+            .usage = attachment.depth_usage,
+            .kind = .depth,
+            .shape = .{ .array_2d = sun_coarse_layers },
+        });
+        errdefer coarse.deinit();
+        var coarse_views: [sun_coarse_layers]vk.ImageView = undefined;
+        var coarse_views_created: usize = 0;
+        errdefer for (coarse_views[0..coarse_views_created]) |view| context.device.destroyImageView(view, null);
+        for (&coarse_views, 0..) |*view, layer| {
+            view.* = try coarse.createLayerView(@intCast(layer));
+            coarse_views_created += 1;
         }
 
         var local = try image.Image.init(context, memory_allocator, .{
@@ -356,11 +432,51 @@ pub const ShadowPass = struct {
             }
         }
 
+        var bounds = try boundsImage(context, memory_allocator, map_size, sun_layers);
+        errdefer bounds.deinit();
+        var bounds_views: [sun_layers]vk.ImageView = undefined;
+        var bounds_views_created: usize = 0;
+        errdefer for (bounds_views[0..bounds_views_created]) |view| context.device.destroyImageView(view, null);
+        for (&bounds_views, 0..) |*view, layer| {
+            view.* = try bounds.createLayerView(@intCast(layer));
+            bounds_views_created += 1;
+        }
+        var coarse_bounds = try boundsImage(context, memory_allocator, coarse_size, sun_coarse_layers);
+        errdefer coarse_bounds.deinit();
+        var coarse_bounds_views: [sun_coarse_layers]vk.ImageView = undefined;
+        var coarse_bounds_views_created: usize = 0;
+        errdefer for (coarse_bounds_views[0..coarse_bounds_views_created]) |view| context.device.destroyImageView(view, null);
+        for (&coarse_bounds_views, 0..) |*view, layer| {
+            view.* = try coarse_bounds.createLayerView(@intCast(layer));
+            coarse_bounds_views_created += 1;
+        }
+
+        var step = try stepImage(context, memory_allocator, map_size);
+        errdefer step.deinit();
+        var coarse_step = try stepImage(context, memory_allocator, coarse_size);
+        errdefer coarse_step.deinit();
+
+        const bounds_module = try pipeline.createModule(context, shader.bounds_spirv);
+        errdefer context.device.destroyShaderModule(bounds_module, null);
+        var bounds_sets = try BoundsSets.init(context, allocator, sun_layers + sun_coarse_layers + 2);
+        errdefer bounds_sets.deinit(context, allocator);
+        const bounds_layout = try pipeline.createLayout(context, .{
+            .descriptor_sets = &.{bounds_sets.layout},
+            .push_constants = &.{},
+        });
+        errdefer context.device.destroyPipelineLayout(bounds_layout, null);
+        const depth_bounds_pipeline = try pipeline.create(context, boundsConfig(bounds_layout, bounds_module, shader.bounds_vertex_entry, shader.depth_bounds_fragment_entry));
+        errdefer context.device.destroyPipeline(depth_bounds_pipeline, null);
+        const bounds_pipeline = try pipeline.create(context, boundsConfig(bounds_layout, bounds_module, shader.bounds_vertex_entry, shader.bounds_fragment_entry));
+        errdefer context.device.destroyPipeline(bounds_pipeline, null);
+
         var self: ShadowPass = .{
             .context = context,
             .allocator = allocator,
             .map = map,
             .sun_views = sun_views,
+            .coarse = coarse,
+            .coarse_views = coarse_views,
             .local = local,
             .local_views = local_views,
             .local_layers = local_maps.layers,
@@ -370,8 +486,20 @@ pub const ShadowPass = struct {
             .layout = layout,
             .pipelines = pipelines,
             .sets = sets,
+            .bounds = bounds,
+            .bounds_views = bounds_views,
+            .coarse_bounds = coarse_bounds,
+            .coarse_bounds_views = coarse_bounds_views,
+            .step = step,
+            .coarse_step = coarse_step,
+            .bounds_module = bounds_module,
+            .bounds_layout = bounds_layout,
+            .depth_bounds_pipeline = depth_bounds_pipeline,
+            .bounds_pipeline = bounds_pipeline,
+            .bounds_sets = bounds_sets,
         };
         self.write();
+        self.writeBounds();
         return self;
     }
 
@@ -379,6 +507,17 @@ pub const ShadowPass = struct {
     // naming any of these must have completed. The caller drains the device.
     pub fn deinit(self: *ShadowPass) void {
         const device = self.context.device;
+        device.destroyPipeline(self.bounds_pipeline, null);
+        device.destroyPipeline(self.depth_bounds_pipeline, null);
+        device.destroyPipelineLayout(self.bounds_layout, null);
+        self.bounds_sets.deinit(self.context, self.allocator);
+        device.destroyShaderModule(self.bounds_module, null);
+        self.coarse_step.deinit();
+        self.step.deinit();
+        for (self.coarse_bounds_views) |view| device.destroyImageView(view, null);
+        self.coarse_bounds.deinit();
+        for (self.bounds_views) |view| device.destroyImageView(view, null);
+        self.bounds.deinit();
         for (self.pipelines) |built| device.destroyPipeline(built, null);
         device.destroyPipelineLayout(self.layout, null);
         self.sets.deinit(self.context, self.allocator);
@@ -388,6 +527,8 @@ pub const ShadowPass = struct {
         for (self.local_views) |view| device.destroyImageView(view, null);
         self.allocator.free(self.local_views);
         self.local.deinit();
+        for (self.coarse_views) |view| device.destroyImageView(view, null);
+        self.coarse.deinit();
         for (self.sun_views) |view| device.destroyImageView(view, null);
         self.map.deinit();
         self.* = undefined;
@@ -403,6 +544,10 @@ pub const ShadowPass = struct {
             .{ .sampler = self.sampler, .image_view = self.local.view, .image_layout = pass.sampled_layout },
             .{ .sampler = self.depth_sampler, .image_view = self.local.view, .image_layout = pass.sampled_layout },
             .{ .sampler = self.depth_sampler, .image_view = self.map.view, .image_layout = pass.sampled_layout },
+            .{ .sampler = self.sampler, .image_view = self.coarse.view, .image_layout = pass.sampled_layout },
+            .{ .sampler = self.depth_sampler, .image_view = self.coarse.view, .image_layout = pass.sampled_layout },
+            .{ .sampler = self.depth_sampler, .image_view = self.bounds.view, .image_layout = pass.sampled_layout },
+            .{ .sampler = self.depth_sampler, .image_view = self.coarse_bounds.view, .image_layout = pass.sampled_layout },
         };
         var writes: [bindings.len]vk.WriteDescriptorSet = undefined;
         for (&writes, bindings, &infos) |*write_, binding, *info| {
@@ -412,6 +557,36 @@ pub const ShadowPass = struct {
                 .dst_array_element = 0,
                 .descriptor_count = 1,
                 .descriptor_type = binding.kind,
+                .p_image_info = @ptrCast(info),
+                .p_buffer_info = &no_buffers,
+                .p_texel_buffer_view = &no_texel_buffers,
+            };
+        }
+        self.context.device.updateDescriptorSets(&writes, null);
+    }
+
+    // Points each bounds set at what its step reads: a sun layer's depth, or a
+    // step image. Once, at init, as `write`.
+    fn writeBounds(self: *const ShadowPass) void {
+        const count = sun_layers + sun_coarse_layers + 2;
+        var infos: [count]vk.DescriptorImageInfo = undefined;
+        var writes: [count]vk.WriteDescriptorSet = undefined;
+        for (&infos, &writes, 0..) |*info, *write_, index| {
+            const view = if (index < sun_layers)
+                self.sun_views[index]
+            else if (index < sun_layers + sun_coarse_layers)
+                self.coarse_views[index - sun_layers]
+            else if (index == sun_layers + sun_coarse_layers)
+                self.step.view
+            else
+                self.coarse_step.view;
+            info.* = .{ .sampler = self.depth_sampler, .image_view = view, .image_layout = pass.sampled_layout };
+            write_.* = .{
+                .dst_set = self.bounds_sets.set(@intCast(index)),
+                .dst_binding = bounds_bindings[0].slot,
+                .dst_array_element = 0,
+                .descriptor_count = 1,
+                .descriptor_type = bounds_bindings[0].kind,
                 .p_image_info = @ptrCast(info),
                 .p_buffer_info = &no_buffers,
                 .p_texel_buffer_view = &no_texel_buffers,
@@ -436,6 +611,10 @@ pub const ShadowPass = struct {
         return self.map.width;
     }
 
+    pub fn coarseMapSize(self: *const ShadowPass) u32 {
+        return self.coarse.width;
+    }
+
     // The local layers' extent, and how many there are to give out. Asked of
     // the pass for the same reason as `mapSize`.
     pub fn localMapSize(self: *const ShadowPass) u32 {
@@ -450,18 +629,37 @@ pub const ShadowPass = struct {
         return self.pipelines[pipelineIndex(variant)];
     }
 
-    fn extent(self: *const ShadowPass) vk.Extent2D {
-        return .{ .width = self.map.width, .height = self.map.height };
+    fn sunImage(self: *const ShadowPass, which: SunImage) *const image.Image {
+        return switch (which) {
+            .fine => &self.map,
+            .coarse => &self.coarse,
+        };
     }
 
-    // Opens the bake into one layer of the sun's map; the other keeps what it
-    // holds. Between this and `end` the caller records casters; with no caster
-    // recorded at all the layer is left cleared, which reads as fully lit
-    // everywhere and is the correct content for a scene that casts nothing.
-    pub fn begin(self: *const ShadowPass, command_buffer: vk.CommandBuffer, layer: u32, bias_clamp: f32) void {
-        std.debug.assert(layer < sun_layers);
+    fn sunView(self: *const ShadowPass, which: SunImage, layer: u32) vk.ImageView {
+        return switch (which) {
+            .fine => self.sun_views[layer],
+            .coarse => self.coarse_views[layer],
+        };
+    }
+
+    pub fn sunLayerCount(which: SunImage) u32 {
+        return switch (which) {
+            .fine => sun_layers,
+            .coarse => sun_coarse_layers,
+        };
+    }
+
+    // Opens the bake into one layer of one sun image; every other layer keeps
+    // what it holds. Between this and `end` the caller records casters; with no
+    // caster recorded at all the layer is left cleared, which reads as fully
+    // lit everywhere and is the correct content for a scene that casts nothing.
+    pub fn begin(self: *const ShadowPass, command_buffer: vk.CommandBuffer, which: SunImage, layer: u32, bias_clamp: f32) void {
+        std.debug.assert(layer < sunLayerCount(which));
+        const target = self.sunImage(which);
+        const extent_: vk.Extent2D = .{ .width = target.width, .height = target.height };
         self.context.device.cmdSetDepthBias(command_buffer, 0, bias_clamp, slope_bias);
-        const barriers = beginBarriers(self.map.handle, layer, 1);
+        const barriers = beginBarriers(target.handle, layer, 1);
         self.context.device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,
             .p_image_memory_barriers = &barriers,
@@ -470,12 +668,12 @@ pub const ShadowPass = struct {
         // The map's own extent, not the camera's. This is the reason the bake
         // cannot be recorded inside the main pass: they rasterize at different
         // resolutions into different attachments.
-        self.context.device.cmdSetViewport(command_buffer, 0, &.{pass.viewport(self.extent())});
-        self.context.device.cmdSetScissor(command_buffer, 0, &.{pass.scissor(self.extent())});
+        self.context.device.cmdSetViewport(command_buffer, 0, &.{pass.viewport(extent_)});
+        self.context.device.cmdSetScissor(command_buffer, 0, &.{pass.scissor(extent_)});
 
-        const depth = depthAttachment(self.sun_views[layer]);
+        const depth = depthAttachment(self.sunView(which, layer));
         self.context.device.cmdBeginRendering(command_buffer, &.{
-            .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = self.extent() },
+            .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent_ },
             .layer_count = 1,
             .view_mask = 0,
             .color_attachment_count = 0,
@@ -484,13 +682,74 @@ pub const ShadowPass = struct {
         });
     }
 
-    pub fn end(self: *const ShadowPass, command_buffer: vk.CommandBuffer, layer: u32) void {
-        self.context.device.cmdEndRendering(command_buffer);
+    // Closes the bake and rewrites the layer's bounds from it, so the two
+    // never describe different bakes.
+    pub fn end(self: *const ShadowPass, command_buffer: vk.CommandBuffer, which: SunImage, layer: u32) void {
+        const device = self.context.device;
+        device.cmdEndRendering(command_buffer);
 
-        const barriers = endBarriers(self.map.handle, layer, 1);
-        self.context.device.cmdPipelineBarrier2(command_buffer, &.{
+        const barriers = endBarriers(self.sunImage(which).handle, layer, 1);
+        device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = barriers.len,
             .p_image_memory_barriers = &barriers,
+        });
+
+        const target = switch (which) {
+            .fine => &self.bounds,
+            .coarse => &self.coarse_bounds,
+        };
+        const step_image = switch (which) {
+            .fine => &self.step,
+            .coarse => &self.coarse_step,
+        };
+        const layer_set = if (which == .fine) layer else sun_layers + layer;
+        const step_set: u32 = sun_layers + sun_coarse_layers + @as(u32, if (which == .fine) 0 else 1);
+
+        self.boundsStep(command_buffer, step_image.handle, 0, step_image.view, step_image.width, self.depth_bounds_pipeline, layer_set);
+        const view = switch (which) {
+            .fine => self.bounds_views[layer],
+            .coarse => self.coarse_bounds_views[layer],
+        };
+        self.boundsStep(command_buffer, target.handle, layer, view, target.width, self.bounds_pipeline, step_set);
+    }
+
+    // One step: the covering triangle into `view` (layer `layer` of `handle`),
+    // reading what set `set` names, left sampled for whatever reads it next.
+    fn boundsStep(self: *const ShadowPass, command_buffer: vk.CommandBuffer, handle: vk.Image, layer: u32, view: vk.ImageView, side: u32, selected: vk.Pipeline, set: u32) void {
+        const device = self.context.device;
+        const extent_: vk.Extent2D = .{ .width = side, .height = side };
+        const opening = boundsBarrier(handle, layer, .opening);
+        device.cmdPipelineBarrier2(command_buffer, &.{
+            .image_memory_barrier_count = 1,
+            .p_image_memory_barriers = @ptrCast(&opening),
+        });
+        const colour = vk.RenderingAttachmentInfo{
+            .image_view = view,
+            .image_layout = .color_attachment_optimal,
+            .resolve_mode = .{},
+            .resolve_image_layout = .undefined,
+            // Every texel is written by the covering triangle.
+            .load_op = .dont_care,
+            .store_op = .store,
+            .clear_value = undefined,
+        };
+        device.cmdBeginRendering(command_buffer, &.{
+            .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent_ },
+            .layer_count = 1,
+            .view_mask = 0,
+            .color_attachment_count = 1,
+            .p_color_attachments = @ptrCast(&colour),
+        });
+        device.cmdSetViewport(command_buffer, 0, &.{pass.viewport(extent_)});
+        device.cmdSetScissor(command_buffer, 0, &.{pass.scissor(extent_)});
+        device.cmdBindPipeline(command_buffer, .graphics, selected);
+        device.cmdBindDescriptorSets(command_buffer, .graphics, self.bounds_layout, 0, &.{self.bounds_sets.set(set)}, &.{});
+        device.cmdDraw(command_buffer, 3, 1, 0, 0);
+        device.cmdEndRendering(command_buffer);
+        const closing = boundsBarrier(handle, layer, .closing);
+        device.cmdPipelineBarrier2(command_buffer, &.{
+            .image_memory_barrier_count = 1,
+            .p_image_memory_barriers = @ptrCast(&closing),
         });
     }
 
@@ -543,6 +802,81 @@ pub const ShadowPass = struct {
         return .{ .width = self.local.width, .height = self.local.height };
     }
 };
+
+fn boundsImage(context: *const Context, memory_allocator: *memory.MemoryAllocator, map_size: u32, layers: u32) image.InitError!image.Image {
+    return image.Image.init(context, memory_allocator, .{
+        .width = map_size / bound_block,
+        .height = map_size / bound_block,
+        .format = bounds_format,
+        .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
+        .shape = .{ .array_2d = layers },
+    });
+}
+
+fn stepImage(context: *const Context, memory_allocator: *memory.MemoryAllocator, map_size: u32) image.InitError!image.Image {
+    return image.Image.init(context, memory_allocator, .{
+        .width = map_size / bound_step,
+        .height = map_size / bound_step,
+        .format = bounds_format,
+        .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
+    });
+}
+
+fn boundsConfig(layout: vk.PipelineLayout, module: vk.ShaderModule, vertex_entry: [*:0]const u8, fragment_entry: [*:0]const u8) pipeline.Config {
+    return .{
+        .mode = .solid,
+        .vertex_input = .none,
+        .culling = .{ .fixed = .{} },
+        .formats = .{ .colour = bounds_format, .colour_count = 1 },
+        .layout = layout,
+        .stages = .{
+            .vertex = .{ .module = module, .entry_point = vertex_entry },
+            .fragment = .{ .module = module, .entry_point = fragment_entry },
+        },
+    };
+}
+
+const BoundsTransition = enum { opening, closing };
+
+// Opening: after the last read of the layer (the previous frame's lookups, or
+// the previous bake's second step), discarding it for the draw that rewrites
+// every texel. Closing: the draw's writes made visible to the next reader in
+// a fragment shader.
+fn boundsBarrier(handle: vk.Image, layer: u32, transition: BoundsTransition) vk.ImageMemoryBarrier2 {
+    const range: vk.ImageSubresourceRange = .{
+        .aspect_mask = .{ .color_bit = true },
+        .base_mip_level = 0,
+        .level_count = 1,
+        .base_array_layer = layer,
+        .layer_count = 1,
+    };
+    return switch (transition) {
+        .opening => .{
+            .src_stage_mask = .{ .fragment_shader_bit = true },
+            .src_access_mask = .{ .shader_read_bit = true },
+            .dst_stage_mask = .{ .color_attachment_output_bit = true },
+            .dst_access_mask = .{ .color_attachment_write_bit = true },
+            .old_layout = .undefined,
+            .new_layout = .color_attachment_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = handle,
+            .subresource_range = range,
+        },
+        .closing => .{
+            .src_stage_mask = .{ .color_attachment_output_bit = true },
+            .src_access_mask = .{ .color_attachment_write_bit = true },
+            .dst_stage_mask = .{ .fragment_shader_bit = true },
+            .dst_access_mask = .{ .shader_read_bit = true },
+            .old_layout = .color_attachment_optimal,
+            .new_layout = pass.sampled_layout,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = handle,
+            .subresource_range = range,
+        },
+    };
+}
 
 fn depthRange(first: u32, layers: u32) vk.ImageSubresourceRange {
     return .{

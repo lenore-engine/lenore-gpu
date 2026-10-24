@@ -371,6 +371,9 @@ pub const FrameSet = struct {
         probe_grid: uniforms.ProbeGrid = .none,
         debug: uniforms.Debug = .{},
         halo: uniforms.Halo = .{},
+        // None by default: a zero period.
+        clouds: uniforms.Clouds = .{},
+        high_clouds: uniforms.HighClouds = .{},
     };
 
     // Fill one frame's slot. The caller has waited on that slot's fence; see
@@ -387,6 +390,8 @@ pub const FrameSet = struct {
         self.lights.slice(frame)[0].probe_grid = contents.probe_grid;
         self.lights.slice(frame)[0].debug = contents.debug;
         self.lights.slice(frame)[0].halo = contents.halo;
+        self.lights.slice(frame)[0].clouds = contents.clouds;
+        self.lights.slice(frame)[0].high_clouds = contents.high_clouds;
         self.sun_shadow.slice(frame)[0] = contents.sun_shadow;
     }
 

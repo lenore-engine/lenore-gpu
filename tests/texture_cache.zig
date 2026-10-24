@@ -151,3 +151,14 @@ test "atmosphere LUT and split sum raw uploads use their actual texel widths" {
     try gpu.TextureCache.validateRaw(.{ .width = 2, .height = 1, .bytes = pixels[0..8] }, .r16g16_sfloat);
     try testing.expectError(error.PixelLengthMismatch, gpu.TextureCache.validateRaw(.{ .width = 2, .height = 1, .bytes = pixels[0..16] }, .r32g32b32a32_sfloat));
 }
+
+test "raw mip levels validate the whole chain and reject volume chains" {
+    const pixels: [44]u8 = @splat(0);
+    const format = vk.Format.r8g8b8a8_unorm;
+    // 4x2, 2x1, 1x1, including the clamped short dimension.
+    try gpu.TextureCache.validateRaw(.{ .width = 4, .height = 2, .levels = 3, .bytes = &pixels }, format);
+    try testing.expectError(error.PixelLengthMismatch, gpu.TextureCache.validateRaw(.{ .width = 4, .height = 2, .levels = 3, .bytes = pixels[0..40] }, format));
+    try testing.expectError(error.VolumeMipLevels, gpu.TextureCache.validateRaw(.{ .width = 4, .height = 2, .depth = 2, .levels = 3, .bytes = &pixels }, format));
+    try testing.expectError(error.InvalidMipLevels, gpu.TextureCache.validateRaw(.{ .width = 4, .height = 2, .levels = 0, .bytes = &pixels }, format));
+    try testing.expectError(error.InvalidMipLevels, gpu.TextureCache.validateRaw(.{ .width = 4, .height = 2, .levels = 4, .bytes = &pixels }, format));
+}

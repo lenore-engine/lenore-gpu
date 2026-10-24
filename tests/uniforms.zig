@@ -104,7 +104,9 @@ test "the lights block begins its array where the shader's does" {
     try testing.expectEqual(ambient + 32, @offsetOf(gpu.LightsUniform, "probe_grid"));
     try testing.expectEqual(ambient + 64, @offsetOf(gpu.LightsUniform, "debug"));
     try testing.expectEqual(ambient + 80, @offsetOf(gpu.LightsUniform, "halo"));
-    try testing.expectEqual(@as(usize, ambient + 96), @sizeOf(gpu.LightsUniform));
+    try testing.expectEqual(ambient + 96, @offsetOf(gpu.LightsUniform, "clouds"));
+    try testing.expectEqual(ambient + 208, @offsetOf(gpu.LightsUniform, "high_clouds"));
+    try testing.expectEqual(@as(usize, ambient + 592), @sizeOf(gpu.LightsUniform));
     // Vulkan specification, Limits: maxUniformBufferRange is at least 16384.
     try testing.expect(@sizeOf(gpu.LightsUniform) <= 16384);
 }
@@ -290,4 +292,12 @@ test "a jittered projection moves every point by the offset in device coordinate
         try testing.expectApproxEqAbs(before[1] / before[3] + offset[1], after[1] / after[3], 1e-6);
         try testing.expectApproxEqAbs(before[2] / before[3], after[2] / after[3], 1e-6);
     }
+}
+
+test "the high cloud sheet occupies twenty-four sixteen-byte rows" {
+    try testing.expectEqual(@as(usize, 384), @sizeOf(gpu.HighClouds));
+    try testing.expectEqual(@as(usize, 16), @alignOf(gpu.HighClouds));
+    const names = .{ "offset", "period", "cover", "altitude", "cirrus_depth", "sheet_depth", "sheet", "wind", "macro_period", "planet_radius", "sun", "padding_sun", "haze", "padding_haze", "fibre_period", "fibre_contrast", "padding_fibres", "bend" };
+    const offsets = .{ 0, 8, 12, 16, 20, 24, 28, 32, 40, 44, 48, 60, 64, 76, 80, 88, 92, 96 };
+    inline for (names, offsets) |name, offset| try testing.expectEqual(@as(usize, offset), @offsetOf(gpu.HighClouds, name));
 }

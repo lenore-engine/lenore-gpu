@@ -9,6 +9,7 @@ const descriptors = @import("binding/descriptors.zig");
 const environment = @import("object/environment.zig");
 const texture_cache = @import("object/texture_cache.zig");
 const lightmap_module = @import("object/lightmap.zig");
+const cloud_map = @import("object/cloud_map.zig");
 const frame_set = @import("binding/frame_set.zig");
 const image = @import("object/image.zig");
 const materials_module = @import("binding/materials.zig");
@@ -23,6 +24,8 @@ const shadow = @import("pass/shadow.zig");
 const motion_pass = @import("pass/motion.zig");
 const temporal = @import("pass/temporal.zig");
 const ao = @import("pass/ao.zig");
+const probe_light = @import("pass/probe_light.zig");
+const clouds_pass = @import("pass/clouds.zig");
 const probes = @import("pass/probes.zig");
 const Buffer = @import("object/buffer.zig").Buffer;
 const sky = @import("pass/sky.zig");
@@ -77,7 +80,8 @@ pub const scene_extra_set_index = 4;
 // makes a slot claimed twice a compile error rather than a descriptor quietly
 // overwritten at run time.
 pub const scene_bindings = materials_module.bindings ++ environment.bindings ++
-    lightmap_module.bindings ++ ao.scene_bindings ++ probes.scene_bindings ++ motion_pass.scene_bindings;
+    lightmap_module.bindings ++ ao.scene_bindings ++ probes.scene_bindings ++ motion_pass.scene_bindings ++
+    probe_light.scene_bindings ++ cloud_map.bindings ++ clouds_pass.scene_bindings ++ cloud_map.high_bindings;
 
 const SceneSets = descriptors.Sets(&scene_bindings);
 
@@ -156,6 +160,28 @@ pub const MaterialRecord = struct {
 // is something a renderer is told about. A scene that neither animates nor
 // moves its lights bakes once and reuses the maps for every frame after.
 pub const ShadowBake = enum { reuse, rebake };
+
+// One sun cascade's bake: which image and layer it writes, the matrix it draws
+// through, and the depth bias clamp in that map's depth units.
+pub const SunBake = struct {
+    image: shadow.SunImage,
+    layer: u32,
+    view_projection: uniforms.Mat4,
+    bias_clamp: f32,
+};
+
+// Which batches the sun's bake draws: a run at the start of the visible ones
+// and a run at the start of the culled ones, as batch counts. The rest stand
+// outside the cascade being baked. Everything in both runs is the default,
+// from `everyCaster`.
+pub const CasterRuns = struct {
+    visible: usize,
+    culled: usize,
+
+    pub fn everyCaster(batches: usize, visible: usize) CasterRuns {
+        return .{ .visible = visible, .culled = batches - visible };
+    }
+};
 
 pub const MaterialError = error{MaterialIndexOutOfRange};
 pub const FrameError = error{FrameIndexOutOfRange};
@@ -262,11 +288,12 @@ pub const RecordRequest = struct {
     frame_index: usize,
     // Every batch this frame, with the ones the camera can see first.
     batches: []const RecordBatch,
-    // How many of them that is. The main pass draws the prefix and the shadow
-    // bake draws all of them, because a caster the camera cannot see still casts
-    // into what it can and an orthographic sun fit around the whole scene holds
-    // every one of them.
+    // How many of them that is. The main pass draws the prefix. The local
+    // bake draws every batch, and the sun's draws `casters`: a caster the
+    // camera cannot see still casts into what it can.
     visible: usize,
+    // Null is every batch.
+    casters: ?CasterRuns = null,
     background: sky.Background,
     // Null is a frame that runs no chain and composites none. Not a look with
     // everything at zero: that would still cost the chain, and the composite
@@ -313,9 +340,12 @@ pub const RecordPlan = struct {
     frame_index: usize,
     // What the main pass draws: the prefix the camera can see.
     batches: []const RecordBatch,
-    // What the shadow bake draws: every batch, culled ones included. It is a
+    // What the sun's bake draws: the cascade's casters among the visible
+    // batches, then among the culled ones.
+    casters: [2][]const RecordBatch,
+    // What the local bake draws: every batch, culled ones included. It is a
     // superset of `batches` and begins with it.
-    casters: []const RecordBatch,
+    all: []const RecordBatch,
     // Where the background is recorded, or null for a recording that draws none.
     background_slot: ?usize,
     look: ?bloom.Look,
@@ -331,6 +361,10 @@ pub fn planRecording(state: RecordState, request: RecordRequest) RecordError!Rec
         null;
     const post_constants = try post.pushConstants(request.post, look);
     if (request.visible > request.batches.len) return error.VisibleCountOutOfRange;
+    const casters = request.casters orelse CasterRuns.everyCaster(request.batches.len, request.visible);
+    if (casters.visible > request.visible or
+        casters.culled > request.batches.len - request.visible)
+        return error.VisibleCountOutOfRange;
 
     // Both read the frame set's camera and the scene set's environment, so a
     // background over an empty list has the same preconditions a batch does,
@@ -376,7 +410,11 @@ pub fn planRecording(state: RecordState, request: RecordRequest) RecordError!Rec
     return .{
         .frame_index = request.frame_index,
         .batches = request.batches[0..request.visible],
-        .casters = request.batches,
+        .casters = .{
+            request.batches[0..casters.visible],
+            request.batches[request.visible..][0..casters.culled],
+        },
+        .all = request.batches,
         // Against the visible count, because the background sits between the
         // layers of the pass that draws it and that pass ends at the boundary.
         .background_slot = backgroundSlot(first_blended, request.visible, request.background),
@@ -552,6 +590,12 @@ pub const Shaders = struct {
     bloom: bloom.Shader,
     shadow: shadow.Shader,
     ao: ao.Shader,
+    probe_light: probe_light.Shader,
+    // Null is a renderer with no cloud pass: no images, nothing recorded,
+    // and the scene set's result slot holds whatever `setCloudLayer` names,
+    // which the background reads as no cloud. Supplied, the pass owns the
+    // slot.
+    clouds: ?clouds_pass.Shader = null,
     // Null is a renderer that never measures its own frames, which is what an
     // application setting its exposure from a constant wants: the pass costs a
     // pipeline, a descriptor set and a small buffer per frame in flight, and
@@ -733,6 +777,20 @@ pub const Renderer = struct {
     ambient_occlusion: ao.AoPass,
     occlusion_cleared: bool,
 
+    // The probe field's light at half resolution, for the main pass to
+    // upsample. Its results sit in the scene set; `probe_light_cleared`
+    // records that they were moved into the sampled layout on a frame with
+    // no field, so that is done once.
+    probe_light: probe_light.ProbeLightPass,
+    probe_light_cleared: bool,
+
+    // The low cloud layer, marched and reprojected for the background to
+    // read, when `Shaders.clouds` asked for it. Its result sits in the scene
+    // set; `clouds_cleared` records that it was cleared to no cloud on a
+    // frame with the layer off, so that is done once.
+    clouds: ?clouds_pass.CloudPass,
+    clouds_cleared: bool,
+
     // What the scene set's probe slots name when no field is installed.
     probe_fallback: Buffer,
 
@@ -792,6 +850,8 @@ pub const Renderer = struct {
         // against. Asked for here rather than fixed, because what a map costs
         // and what it resolves are the caller's trade to make.
         shadow_map_size: u32,
+        // The middle and far sun cascades' maps, for the same trade.
+        sun_coarse_map_size: u32,
         // The local lights' layers, for the same trade: `LocalShadowFit` is
         // computed against `map_size`, and `layers` is what
         // `assignShadowLayers` in lenore-scene gives out.
@@ -904,6 +964,35 @@ pub const Renderer = struct {
         errdefer probe_fallback.deinit();
         probes.writeScene(context, scene.set(0), &probe_fallback, &probe_fallback);
 
+        var probe_light_pass = try probe_light.ProbeLightPass.init(
+            context,
+            memory_allocator,
+            allocator,
+            extent,
+            depth.view,
+            frame.descriptorSetLayout(),
+            shaders.probe_light,
+        );
+        errdefer probe_light_pass.deinit();
+        probe_light_pass.setField(&probe_fallback, &probe_fallback);
+        probe_light_pass.writeResults(scene.set(0));
+
+        var clouds: ?clouds_pass.CloudPass = if (shaders.clouds) |supplied|
+            try clouds_pass.CloudPass.init(
+                context,
+                memory_allocator,
+                allocator,
+                extent,
+                depth.view,
+                frame.descriptorSetLayout(),
+                scene.layout,
+                supplied,
+            )
+        else
+            null;
+        errdefer if (clouds) |*pass_| pass_.deinit();
+        if (clouds) |*pass_| pass_.writeResult(scene.set(0));
+
         // Beside the chain rather than after the pipelines, because it reads the
         // same target and is undone on the same failure path.
         var meter_pass: ?meter.MeterPass = if (shaders.meter) |supplied|
@@ -936,6 +1025,7 @@ pub const Renderer = struct {
             memory_allocator,
             allocator,
             shadow_map_size,
+            sun_coarse_map_size,
             local_shadow_maps,
             .{
                 .frame = frame.descriptorSetLayout(),
@@ -1154,6 +1244,10 @@ pub const Renderer = struct {
             .bloom_chains = 0,
             .ambient_occlusion = ao_pass,
             .occlusion_cleared = false,
+            .probe_light = probe_light_pass,
+            .probe_light_cleared = false,
+            .clouds = clouds,
+            .clouds_cleared = false,
             .probe_fallback = probe_fallback,
             .meter = meter_pass,
             .atmosphere = null,
@@ -1179,6 +1273,8 @@ pub const Renderer = struct {
         if (self.meter) |*measured| measured.deinit();
         if (self.atmosphere) |*drawn| drawn.deinit();
         if (self.temporal) |*resolve| resolve.deinit();
+        if (self.clouds) |*layer| layer.deinit();
+        self.probe_light.deinit();
         self.probe_fallback.deinit();
         self.ambient_occlusion.deinit();
         self.bloom.deinit();
@@ -1280,14 +1376,37 @@ pub const Renderer = struct {
     pub fn setProbeField(self: *Renderer, field: ?*const probes.ProbeField) void {
         if (field) |installed| {
             probes.writeScene(self.context, self.scene.set(0), installed.shBuffer(), installed.momentBuffer());
+            self.probe_light.setField(installed.shBuffer(), installed.momentBuffer());
         } else {
             probes.writeScene(self.context, self.scene.set(0), &self.probe_fallback, &self.probe_fallback);
+            self.probe_light.setField(&self.probe_fallback, &self.probe_fallback);
         }
     }
 
     pub fn setLightmap(self: *Renderer, source: lightmap_module.Lightmap) void {
         lightmap_module.write(self.context, self.scene.set(0), source);
         self.lightmap_ready = true;
+    }
+
+    // Points the scene set at a cloud layer's textures. The engine writes
+    // black fallbacks right after creating the renderer, which owns no
+    // texture cache to make them, so the slots are never unwritten when a
+    // frame records.
+    pub fn setHighClouds(self: *Renderer, source: texture_cache.Bound, fibres: texture_cache.Bound) void {
+        cloud_map.writeHigh(self.context, self.scene.set(0), source, fibres);
+    }
+
+    pub fn setClouds(self: *Renderer, source: cloud_map.CloudTextures) void {
+        cloud_map.write(self.context, self.scene.set(0), source);
+    }
+
+    // Names what the background reads as the cloud layer on a renderer with
+    // no cloud pass: a texture whose every texel is (0, 0, 0, 1), no light
+    // added and the sky passed whole. Under the same rule as `setClouds`.
+    // With a pass the slot is the pass's and this is refused.
+    pub fn setCloudLayer(self: *Renderer, source: texture_cache.Bound) error{CloudPassOwnsSlot}!void {
+        if (self.clouds != null) return error.CloudPassOwnsSlot;
+        clouds_pass.writeLayer(self.context, self.scene.set(0), source.view, source.sampler);
     }
 
     // Forget every material this renderer was told about, so a different scene
@@ -1409,6 +1528,10 @@ pub const Renderer = struct {
         // chain of the wrong size draws a softer glow rather than a wrong frame.
         try self.ambient_occlusion.recreate(.{ .width = depth.width, .height = depth.height }, depth.view);
         self.occlusion_cleared = false;
+        try self.probe_light.recreate(.{ .width = depth.width, .height = depth.height }, depth.view);
+        self.probe_light_cleared = false;
+        if (self.clouds) |*layer| try layer.recreate(.{ .width = depth.width, .height = depth.height }, depth.view);
+        self.clouds_cleared = false;
 
         self.hdr.deinit();
         self.motion.deinit();
@@ -1436,6 +1559,8 @@ pub const Renderer = struct {
             self.ambient_occlusion.resultView(),
             self.ambient_occlusion.resultSampler(),
         );
+        self.probe_light.writeResults(self.scene.set(0));
+        if (self.clouds) |*layer| layer.writeResult(self.scene.set(0));
     }
 
     // How many frames have re-recorded the map since init. Diagnostic, and the
@@ -1447,6 +1572,10 @@ pub const Renderer = struct {
 
     pub fn shadowMapSize(self: *const Renderer) u32 {
         return self.shadows.mapSize();
+    }
+
+    pub fn shadowCoarseMapSize(self: *const Renderer) u32 {
+        return self.shadows.coarseMapSize();
     }
 
     // The local array's counterparts of the three above.
@@ -1700,43 +1829,45 @@ pub const Renderer = struct {
     // writes is sampled by every fragment that pass shades, and it opens a
     // rendering of its own that must not be nested in another.
     //
-    // Opened when a bake was asked for, and once more when none has happened
-    // yet: a lookup must never read an image nothing has written, and the
-    // caller cannot be required to remember that its first frame is special.
+    // One cascade's layer when `bake` names it. The first call also clears
+    // every other layer of both images: a lookup must never read an image
+    // nothing has written, and the caller cannot be required to remember that
+    // its first frame is special.
     //
     // Opening it always records the casters. A pass opened and left empty
     // clears the map to the far plane, which reads as fully lit, and that is
     // a scene without shadows rather than a scene whose shadows are pending.
     // It is the right content for a list with nothing in it to cast, which
     // is what `recordCasters` leaves when it is handed one.
-    //
-    // `sun_view_projection` is the fit the frame's sun block carries, the
-    // matrix the lookup reads back through, and `layer` the layer of the sun's
-    // map it is baked into. The first bake also clears the other layer, so
-    // neither is ever read in a layout no bake left it in.
     pub fn recordShadowBake(
         self: *Renderer,
         command_buffer: vk.CommandBuffer,
-        shadow_bake: ShadowBake,
-        sun_view_projection: uniforms.Mat4,
-        layer: u32,
-        bias_clamp: f32,
+        bake: ?SunBake,
         frame_plan: RecordPlan,
     ) void {
-        if (shadow_bake != .rebake and self.shadow_valid) return;
-
         if (!self.shadow_valid) {
-            const other: u32 = 1 - layer;
-            self.shadows.begin(command_buffer, other, bias_clamp);
-            self.shadows.end(command_buffer, other);
+            // Every layer once, so none is ever read in a layout no bake left
+            // it in. A cleared layer reads as fully lit.
+            for ([_]shadow.SunImage{ .fine, .coarse }) |which| {
+                for (0..shadow.ShadowPass.sunLayerCount(which)) |index| {
+                    const layer: u32 = @intCast(index);
+                    if (bake) |wanted| {
+                        if (wanted.image == which and wanted.layer == layer) continue;
+                    }
+                    self.shadows.begin(command_buffer, which, layer, 0.5);
+                    self.shadows.end(command_buffer, which, layer);
+                }
+            }
+            self.shadow_valid = true;
         }
-        self.shadows.begin(command_buffer, layer, bias_clamp);
-        // Every batch, not the visible ones: what a camera cannot see still
-        // casts into what it can, and the fit this map was built for covers
-        // the whole scene rather than the view.
-        self.recordCasters(command_buffer, frame_plan.frame_index, frame_plan.casters, sun_view_projection);
-        self.shadows.end(command_buffer, layer);
-        self.shadow_valid = true;
+        const wanted = bake orelse return;
+        self.shadows.begin(command_buffer, wanted.image, wanted.layer, wanted.bias_clamp);
+        // The cascade's casters, not only the visible ones: what a camera
+        // cannot see still casts into what it can.
+        for (frame_plan.casters) |run| {
+            self.recordCasters(command_buffer, frame_plan.frame_index, run, wanted.view_projection);
+        }
+        self.shadows.end(command_buffer, wanted.image, wanted.layer);
         self.shadow_bakes += 1;
     }
 
@@ -1779,7 +1910,7 @@ pub const Renderer = struct {
         self.shadows.beginLocal(command_buffer);
         for (layers, 0..) |view_projection, layer| {
             self.shadows.beginLayer(command_buffer, @intCast(layer));
-            self.recordCasters(command_buffer, frame_plan.frame_index, frame_plan.casters, view_projection);
+            self.recordCasters(command_buffer, frame_plan.frame_index, frame_plan.all, view_projection);
             self.shadows.endLayer(command_buffer);
         }
         self.shadows.endLocal(command_buffer);
@@ -1907,6 +2038,44 @@ pub const Renderer = struct {
             self.ambient_occlusion.recordClear(command_buffer);
             self.occlusion_cleared = true;
         }
+    }
+
+    // The probe field's light at half resolution, after the prepass and before
+    // the shaded pass, as the occlusion estimate is. Null is a frame with no
+    // field: the main pass then reads none of it, and the results are only
+    // moved into the layout its descriptors name, once.
+    pub fn recordProbeLight(self: *Renderer, command_buffer: vk.CommandBuffer, frame_index: usize, frame: ?probe_light.Frame) void {
+        if (frame) |values| {
+            self.probe_light.record(command_buffer, self.depth.handle, &self.frame, frame_index, values);
+            self.probe_light_cleared = false;
+        } else if (!self.probe_light_cleared) {
+            self.probe_light.recordClear(command_buffer);
+            self.probe_light_cleared = true;
+        }
+    }
+
+    // The cloud layer's march, after the prepass and before the shaded pass:
+    // it skips what the depth shows has no sky. Null is a frame with the
+    // layer off: the result is cleared to no cloud once and left there.
+    //
+    // `recordCloudResolve` follows it with the same frame.
+    pub fn recordCloudMarch(self: *Renderer, command_buffer: vk.CommandBuffer, frame_index: usize, frame: ?clouds_pass.Frame) void {
+        const layer = if (self.clouds) |*pass_| pass_ else return;
+        if (frame) |values| {
+            layer.recordMarch(command_buffer, self.depth.handle, &self.frame, frame_index, self.scene.set(0), values);
+            self.clouds_cleared = false;
+        } else if (!self.clouds_cleared) {
+            layer.recordClear(command_buffer);
+            self.clouds_cleared = true;
+        }
+    }
+
+    // The march carried into the result the background reads. Null records
+    // nothing, as the march did no more than clear.
+    pub fn recordCloudResolve(self: *Renderer, command_buffer: vk.CommandBuffer, frame: ?clouds_pass.Frame) void {
+        const layer = if (self.clouds) |*pass_| pass_ else return;
+        const values = frame orelse return;
+        layer.recordResolve(command_buffer, self.depth.handle, values);
     }
 
     // The estimate's blur. Null records nothing, as the estimate did no more

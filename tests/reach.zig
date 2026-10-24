@@ -201,6 +201,20 @@ test "the device-facing surface is compiled" {
     _ = &gpu.TemporalPass.record;
     _ = &gpu.AoPass.resultView;
     _ = &gpu.AoPass.resultSampler;
+    _ = &gpu.ProbeLight.ProbeLightPass.init;
+    _ = &gpu.ProbeLight.ProbeLightPass.deinit;
+    _ = &gpu.ProbeLight.ProbeLightPass.recreate;
+    _ = &gpu.ProbeLight.ProbeLightPass.record;
+    _ = &gpu.ProbeLight.ProbeLightPass.recordClear;
+    _ = &gpu.ProbeLight.ProbeLightPass.setField;
+    _ = &gpu.ProbeLight.ProbeLightPass.writeResults;
+    _ = &gpu.CloudPass.CloudPass.init;
+    _ = &gpu.CloudPass.CloudPass.deinit;
+    _ = &gpu.CloudPass.CloudPass.recreate;
+    _ = &gpu.CloudPass.CloudPass.recordMarch;
+    _ = &gpu.CloudPass.CloudPass.recordResolve;
+    _ = &gpu.CloudPass.CloudPass.recordClear;
+    _ = &gpu.CloudPass.CloudPass.writeResult;
 
     _ = &gpu.ShadowPass.init;
     _ = &gpu.ShadowPass.deinit;
@@ -270,6 +284,9 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.endDepthPrepass;
     _ = &gpu.Renderer.recordOcclusionEstimate;
     _ = &gpu.Renderer.recordOcclusionBlur;
+    _ = &gpu.Renderer.recordCloudMarch;
+    _ = &gpu.Renderer.recordCloudResolve;
+    _ = &gpu.Renderer.setCloudLayer;
     _ = &gpu.Renderer.recordTemporal;
     _ = &gpu.Renderer.resetTemporalHistory;
     _ = &gpu.Renderer.temporalImages;
@@ -283,6 +300,8 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.setMaterialBuffer;
     _ = &gpu.Renderer.setEnvironment;
     _ = &gpu.Renderer.setLightmap;
+    _ = &gpu.Renderer.setClouds;
+    _ = &gpu.Renderer.setHighClouds;
     _ = &gpu.Renderer.setProbeField;
     _ = &gpu.Renderer.setMaterialTextures;
     _ = &gpu.Renderer.clearMaterials;

@@ -52,21 +52,26 @@ const uncompressed_block_height: u32 = 1;
 // of the image at the size the format gives a texel. The bytes need only outlive
 // acquisition; they are copied into staging.
 //
-// **One level, and that is the design rather than an omission.** This path
-// builds no mip chain and will not: a chain generated here would be filtered by
-// the driver, would know nothing of what the texture means, and could not run on
-// a compressed format at all. Chains are built where the semantic is known and
-// the filter can be chosen, baked into a KTX2, and read back through the reader
-// that insists a two-dimensional one be complete. What arrives here is content
-// that genuinely has one level, and content whose chain has not been baked yet
-// aliases under minification until it is.
+// Mips are supplied by the producer, where the texture's meaning and its
+// filter are known. Levels are consecutive, largest first; volumes have
+// one level and consecutive slices.
 pub const Raw = struct {
     width: u32,
     height: u32,
+    // Past one the bytes are that many slices one after another and the
+    // image is a volume (`Shape.texture_3d`).
+    depth: u32 = 1,
+    levels: u32 = 1,
     bytes: []const u8,
+
+    fn shape(self: Raw) image_module.Shape {
+        return if (self.depth > 1) .{ .texture_3d = self.depth } else .texture_2d;
+    }
 };
 
 pub const RawError = error{
+    InvalidMipLevels,
+    VolumeMipLevels,
     InvalidExtent,
     PixelLengthMismatch,
     PixelLengthOverflow,
@@ -102,13 +107,16 @@ pub const Fallback = enum {
     // vanish exactly rather than approximately. That is why this one needs no
     // flag beside it.
     black_cube,
+    // An empty volume, for a 3D slot nothing fills: a 2D view in it is a
+    // descriptor of the wrong type, not merely a black one.
+    black_volume,
 
     fn texel(self: Fallback) [4]u8 {
         return switch (self) {
             .white => .{ 255, 255, 255, 255 },
             .metallic_roughness => .{ 0, 255, 0, 255 },
             .normal => .{ 128, 128, 255, 255 },
-            .black, .black_cube => .{ 0, 0, 0, 255 },
+            .black, .black_cube, .black_volume => .{ 0, 0, 0, 255 },
             // Little endian 0x20080200: code 512 in each of the three ten-bit
             // channels, which is the zero coefficient.
             .directional => .{ 0x00, 0x02, 0x08, 0x20 },
@@ -122,7 +130,7 @@ pub const Fallback = enum {
     pub fn format(self: Fallback) vk.Format {
         return switch (self) {
             .white, .black => .r8g8b8a8_srgb,
-            .metallic_roughness, .normal, .black_cube => .r8g8b8a8_unorm,
+            .metallic_roughness, .normal, .black_cube, .black_volume => .r8g8b8a8_unorm,
             .directional => .a2b10g10r10_unorm_pack32,
         };
     }
@@ -131,6 +139,7 @@ pub const Fallback = enum {
         return switch (self) {
             .white, .metallic_roughness, .normal, .black, .directional => .texture_2d,
             .black_cube => .cube,
+            .black_volume => .{ .texture_3d = 1 },
         };
     }
 };
@@ -424,10 +433,10 @@ pub const TextureCache = struct {
         const resolved = try self.sampler(sampler_config);
         if (try self.acquireExisting(key, .{
             .format = format,
-            .shape = .texture_2d,
+            .shape = source.shape(),
             .width = source.width,
             .height = source.height,
-            .mip_levels = 1,
+            .mip_levels = source.levels,
         }, resolved)) |existing| return existing;
 
         const uploaded = try uploadRaw(
@@ -511,14 +520,23 @@ pub const TextureCache = struct {
 };
 
 fn validateRawSource(source: Raw, format: vk.Format) RawError!void {
-    if (source.width == 0 or source.height == 0) return error.InvalidExtent;
+    if (source.width == 0 or source.height == 0 or source.depth == 0) return error.InvalidExtent;
     const texel = texelBytes(format) orelse return error.UnsupportedPixelFormat;
 
     const width = std.math.cast(usize, source.width) orelse return error.PixelLengthOverflow;
     const height = std.math.cast(usize, source.height) orelse return error.PixelLengthOverflow;
-    const pixels = std.math.mul(usize, width, height) catch return error.PixelLengthOverflow;
-    const expected = std.math.mul(usize, pixels, @as(usize, @intCast(texel))) catch
-        return error.PixelLengthOverflow;
+    const depth = std.math.cast(usize, source.depth) orelse return error.PixelLengthOverflow;
+    if (source.levels > 1 and source.depth > 1) return error.VolumeMipLevels;
+    const max_levels = @as(u32, std.math.log2_int(u32, @max(source.width, source.height))) + 1;
+    if (source.levels == 0 or source.levels > max_levels) return error.InvalidMipLevels;
+    var expected: usize = 0;
+    for (0..source.levels) |level| {
+        const shift: u5 = @intCast(level);
+        const slice = std.math.mul(usize, @max(1, width >> shift), @max(1, height >> shift)) catch return error.PixelLengthOverflow;
+        const pixels = std.math.mul(usize, slice, depth) catch return error.PixelLengthOverflow;
+        const bytes = std.math.mul(usize, pixels, @as(usize, @intCast(texel))) catch return error.PixelLengthOverflow;
+        expected = std.math.add(usize, expected, bytes) catch return error.PixelLengthOverflow;
+    }
     if (source.bytes.len != expected) return error.PixelLengthMismatch;
 }
 
@@ -543,7 +561,7 @@ fn uploadSingleTexel(
     image.recordLayoutTransition(transfer.commandBuffer(), .to_transfer_destination);
     // A cube's six faces are the same texel, and each is its own copy because
     // every copy names one layer.
-    for (0..shape.layerCount()) |layer| {
+    for (0..shape.sliceCount()) |layer| {
         try uploadFace(&image, transfer, &texel, .{
             .mip_level = 0,
             .layer = @intCast(layer),
@@ -568,22 +586,32 @@ fn uploadRaw(
         .width = source.width,
         .height = source.height,
         .format = format,
+        .mip_levels = source.levels,
         .usage = .{ .transfer_dst_bit = true, .sampled_bit = true },
+        .shape = source.shape(),
     });
     errdefer rollback(&image, transfer);
 
     image.recordLayoutTransition(transfer.commandBuffer(), .to_transfer_destination);
-    // `validateRawSource` proved the byte count is exactly width by height by
-    // this size, so the row divides the face a whole number of times.
     const texel = texelBytes(format).?;
-    try uploadFace(&image, transfer, source.bytes, .{
-        .mip_level = 0,
-        .layer = 0,
-        .height = source.height,
-        .block_height = uncompressed_block_height,
-        .row_bytes = @as(vk.DeviceSize, source.width) * texel,
-        .alignment = texel,
-    });
+    var offset: usize = 0;
+    for (0..source.levels) |level| {
+        const shift: u5 = @intCast(level);
+        const width = @max(1, source.width >> shift);
+        const height = @max(1, source.height >> shift);
+        const slice_bytes = @as(usize, width) * height * texel;
+        for (0..source.depth) |slice| {
+            try uploadFace(&image, transfer, source.bytes[offset..][0..slice_bytes], .{
+                .mip_level = @intCast(level),
+                .layer = @intCast(slice),
+                .height = height,
+                .block_height = uncompressed_block_height,
+                .row_bytes = @as(vk.DeviceSize, width) * texel,
+                .alignment = texel,
+            });
+            offset += slice_bytes;
+        }
+    }
     recordShaderRead(&image, transfer);
     return image;
 }

@@ -35,6 +35,13 @@ pub const Pass = enum {
     // fixed nine per axis.
     occlusion,
     occlusion_blur,
+    // The probe field's light at half resolution, for the main pass to
+    // upsample.
+    probe_light,
+    // The cloud layer's march at one pixel in sixteen, and then its resolve
+    // at every pixel, both before the shaded pass.
+    clouds,
+    cloud_resolve,
     main,
     after_main,
     // The temporal resolve, when the renderer has one.

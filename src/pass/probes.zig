@@ -36,6 +36,8 @@ const Allocator = std.mem.Allocator;
 // frame, `complete` once the last slice's frame has finished, `promote`).
 
 pub const sh_count = 9;
+// Bytes per coefficient in the field the scene reads.
+pub const shown_sh_stride = 8;
 pub const moment_texels = 64;
 // One workgroup per probe; the shader's `numthreads`.
 const rays_per_probe = 64;
@@ -355,7 +357,8 @@ pub const ProbeField = struct {
             created += 1;
         }
 
-        var shown_sh = try Buffer.init(context, memory_allocator, @as(u64, probe_count) * sh_count * 16, storage, .device);
+        // Four half floats per coefficient, which probes.slang's blend packs.
+        var shown_sh = try Buffer.init(context, memory_allocator, @as(u64, probe_count) * sh_count * shown_sh_stride, storage, .device);
         errdefer shown_sh.deinit();
         var shown_moments = try Buffer.init(context, memory_allocator, @as(u64, probe_count) * moment_texels * 8, storage, .device);
         errdefer shown_moments.deinit();
@@ -526,36 +529,46 @@ pub const ProbeField = struct {
     //
     // The caller drains the device first: the light upload and the working
     // buffers may otherwise still be in use by a frame.
+    //
+    // One submission per update. The kernel driver resets a queue whose job
+    // runs past its timeout (amdgpu's `lockup_timeout`), and a settle grows
+    // with probes, triangles and lights times its updates: all 256 updates
+    // in one job lost the device at 13500 probes over 131697 triangles on a
+    // Radeon 780M.
     pub fn settle(self: *ProbeField, pool: vk.CommandPool, lighting: Lighting, iterations: u32, hysteresis: f32, mode: SettleMode) SettleError!void {
         if (iterations == 0) return error.InvalidIterations;
         if (lighting.lights.len > uniforms.max_lights) return error.TooManyLights;
         try self.lights.upload(std.mem.sliceAsBytes(lighting.lights));
-        const command = try commands.beginOneShot(self.context, pool);
-        errdefer self.context.device.freeCommandBuffers(pool, &.{command});
         self.preparation = .idle;
+        // Also orders each update after the one the submission before wrote:
+        // a pipeline barrier's first synchronization scope is every command
+        // earlier in submission order on the queue (Vulkan specification,
+        // vkCmdPipelineBarrier2), across submissions too.
         const before = [_]vk.MemoryBarrier2{.{
             .src_stage_mask = .{ .all_commands_bit = true },
             .src_access_mask = .{ .memory_read_bit = true, .memory_write_bit = true },
             .dst_stage_mask = .{ .compute_shader_bit = true, .clear_bit = true },
             .dst_access_mask = .{ .shader_storage_read_bit = true, .shader_storage_write_bit = true, .transfer_write_bit = true },
         }};
-        self.context.device.cmdPipelineBarrier2(command, &.{ .memory_barrier_count = before.len, .p_memory_barriers = &before });
-        if (mode == .cold) {
-            const input = self.roles.working[1];
-            self.context.device.cmdFillBuffer(command, self.sh[input].handle, 0, vk.WHOLE_SIZE, 0);
-            self.context.device.cmdFillBuffer(command, self.moments[input].handle, 0, vk.WHOLE_SIZE, 0);
-            recordBarrier(self.context, command, .{ .clear_bit = true }, .{ .transfer_write_bit = true });
-        }
         for (0..iterations) |i| {
             const iteration: u32 = @intCast(i);
+            const command = try commands.beginOneShot(self.context, pool);
+            errdefer self.context.device.freeCommandBuffers(pool, &.{command});
+            self.context.device.cmdPipelineBarrier2(command, &.{ .memory_barrier_count = before.len, .p_memory_barriers = &before });
+            if (mode == .cold and iteration == 0) {
+                const input = self.roles.working[1];
+                self.context.device.cmdFillBuffer(command, self.sh[input].handle, 0, vk.WHOLE_SIZE, 0);
+                self.context.device.cmdFillBuffer(command, self.moments[input].handle, 0, vk.WHOLE_SIZE, 0);
+                recordBarrier(self.context, command, .{ .clear_bit = true }, .{ .transfer_write_bit = true });
+            }
             const pair_value = self.roles.settlePair(iteration, mode);
             var push = self.lightingPush(lighting, if (mode == .cold) settleHysteresis(iteration, hysteresis) else hysteresis);
             push.rotation = rotationFor(self.rotation);
             self.recordUpdate(command, pair_value, 0, &push);
             self.rotation +%= 1;
             recordBarrier(self.context, command, .{ .compute_shader_bit = true }, .{ .shader_storage_write_bit = true });
+            try commands.submitOneShotAndWait(self.context, pool, command);
         }
-        try commands.submitOneShotAndWait(self.context, pool, command);
         self.roles.promote(iterations);
         self.shown_alone = false;
         self.moments_dirty = true;

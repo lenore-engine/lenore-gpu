@@ -546,11 +546,41 @@ test "the plan carries the visible prefix to draw and the whole list to bake" {
     });
 
     try testing.expectEqual(@as(usize, 2), planned.batches.len);
-    try testing.expectEqual(all.len, planned.casters.len);
-    // Both name the caller's storage rather than a copy, and the visible list is
-    // the front of the other one.
+    try testing.expectEqual(all.len, planned.all.len);
+    try testing.expectEqual(@as(usize, 2), planned.casters[0].len);
+    try testing.expectEqual(@as(usize, 2), planned.casters[1].len);
+    // All name the caller's storage rather than a copy, and the visible list is
+    // the front of the whole one.
     try testing.expectEqual(&all[0], &planned.batches[0]);
-    try testing.expectEqual(&all[0], &planned.casters[0]);
+    try testing.expectEqual(&all[0], &planned.all[0]);
+    try testing.expectEqual(&all[2], &planned.casters[1][0]);
+}
+
+test "a cascade's casters are a run of each half, and a run past its half is refused" {
+    const all = [_]gpu.RecordBatch{ batch(0), batch(0), batch(2), batch(0), batch(0) };
+    const planned = try gpu.planRecording(ready, .{
+        .frame_index = 0,
+        .batches = &all,
+        .visible = 3,
+        .casters = .{ .visible = 1, .culled = 1 },
+        .background = .clear,
+        .bloom = null,
+        .post = .{},
+    });
+    try testing.expectEqual(&all[0], &planned.casters[0][0]);
+    try testing.expectEqual(@as(usize, 1), planned.casters[0].len);
+    try testing.expectEqual(&all[3], &planned.casters[1][0]);
+    try testing.expectEqual(@as(usize, 1), planned.casters[1].len);
+
+    try testing.expectError(error.VisibleCountOutOfRange, gpu.planRecording(ready, .{
+        .frame_index = 0,
+        .batches = &all,
+        .visible = 3,
+        .casters = .{ .visible = 0, .culled = 3 },
+        .background = .clear,
+        .bloom = null,
+        .post = .{},
+    }));
 }
 
 test "the layer rule is checked in the visible prefix and not behind it" {

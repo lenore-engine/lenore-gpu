@@ -139,10 +139,13 @@ pub const LightsUniform = uniforms.Lights;
 pub const SunShadowUniform = uniforms.SunShadow;
 pub const max_lights = uniforms.max_lights;
 pub const max_shadow_layers = uniforms.max_shadow_layers;
+pub const max_sun_cascades = uniforms.max_sun_cascades;
 pub const no_shadow_layer = uniforms.no_shadow_layer;
 pub const LocalShadowUniform = uniforms.LocalShadow;
 pub const AmbientUniform = uniforms.Ambient;
 pub const Halo = uniforms.Halo;
+pub const Clouds = uniforms.Clouds;
+pub const HighClouds = uniforms.HighClouds;
 pub const ProbeGridUniform = uniforms.ProbeGrid;
 pub const DebugView = uniforms.DebugView;
 pub const Mat4 = uniforms.Mat4;
@@ -193,12 +196,21 @@ pub const ProbesShader = probes.Shader;
 pub const Motion = @import("pass/motion.zig");
 
 const ao = @import("pass/ao.zig");
+const probe_light = @import("pass/probe_light.zig");
 pub const Ao = ao;
 pub const AoPass = ao.AoPass;
 pub const Temporal = @import("pass/temporal.zig");
 pub const TemporalPass = Temporal.TemporalPass;
 pub const TemporalShader = Temporal.Shader;
 pub const AoShader = ao.Shader;
+pub const ProbeLightShader = probe_light.Shader;
+pub const ProbeLight = probe_light;
+pub const ProbeLightFrame = probe_light.Frame;
+
+const clouds_pass = @import("pass/clouds.zig");
+pub const CloudShader = clouds_pass.Shader;
+pub const CloudPass = clouds_pass;
+pub const CloudFrame = clouds_pass.Frame;
 
 const bloom = @import("pass/bloom.zig");
 pub const Bloom = bloom;
@@ -252,6 +264,9 @@ pub const scene_modes = renderer.scene_modes;
 pub const RecordBatch = renderer.RecordBatch;
 pub const MaterialRecord = renderer.MaterialRecord;
 pub const ShadowBake = renderer.ShadowBake;
+pub const SunBake = renderer.SunBake;
+pub const CasterRuns = renderer.CasterRuns;
+pub const SunImage = shadow.SunImage;
 pub const batchVertexSource = renderer.batchVertexSource;
 // What the shading this module is built from has to supply, one struct per
 // pass. The words are authored by whoever owns the look; nothing here embeds
@@ -270,6 +285,12 @@ const lightmap_object = @import("object/lightmap.zig");
 pub const Lightmap = lightmap_object.Lightmap;
 pub const lightmapSampler = lightmap_object.sampler_config;
 pub const lightmap_bindings = lightmap_object.bindings;
+const cloud_map_object = @import("object/cloud_map.zig");
+pub const highCloudMapSampler = cloud_map_object.high_sampler_config;
+pub const high_cloud_map_bindings = cloud_map_object.high_bindings;
+pub const cloudMapSampler = cloud_map_object.sampler_config;
+pub const cloud_map_bindings = cloud_map_object.bindings;
+pub const CloudTextures = cloud_map_object.CloudTextures;
 
 // Texels with no container around them. Named here because an application that
 // computes an image rather than decoding one has to spell the source type.

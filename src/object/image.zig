@@ -34,12 +34,30 @@ pub const Shape = union(enum) {
     // Independent layers of one extent and format, sampled as one array.
     // `init` refuses zero and anything past the device's array layer limit.
     array_2d: u32,
+    // A volume this many texels deep, filtered across its depth as across
+    // its width and height. One array layer; a copy addresses its slices.
+    texture_3d: u32,
 
     pub fn layerCount(self: Shape) u32 {
         return switch (self) {
-            .texture_2d => 1,
+            .texture_2d, .texture_3d => 1,
             .cube => cube_layers,
             .array_2d => |count| count,
+        };
+    }
+
+    pub fn depth(self: Shape) u32 {
+        return switch (self) {
+            .texture_3d => |texels| texels,
+            .texture_2d, .cube, .array_2d => single_depth,
+        };
+    }
+
+    // What `MipCopy.layer` counts: an array's layers, a volume's slices.
+    pub fn sliceCount(self: Shape) u32 {
+        return switch (self) {
+            .texture_3d => |texels| texels,
+            .texture_2d, .cube, .array_2d => self.layerCount(),
         };
     }
 
@@ -48,7 +66,7 @@ pub const Shape = union(enum) {
     // afterwards.
     pub fn createFlags(self: Shape) vk.ImageCreateFlags {
         return switch (self) {
-            .texture_2d, .array_2d => .{},
+            .texture_2d, .array_2d, .texture_3d => .{},
             .cube => .{ .cube_compatible_bit = true },
         };
     }
@@ -58,6 +76,14 @@ pub const Shape = union(enum) {
             .texture_2d => .@"2d",
             .cube => .cube,
             .array_2d => .@"2d_array",
+            .texture_3d => .@"3d",
+        };
+    }
+
+    pub fn imageType(self: Shape) vk.ImageType {
+        return switch (self) {
+            .texture_2d, .cube, .array_2d => .@"2d",
+            .texture_3d => .@"3d",
         };
     }
 };
@@ -281,9 +307,11 @@ pub const Image = struct {
         const limit = switch (config.shape) {
             .texture_2d, .array_2d => context.properties.limits.max_image_dimension_2d,
             .cube => context.properties.limits.max_image_dimension_cube,
+            .texture_3d => context.properties.limits.max_image_dimension_3d,
         };
-        if (config.width > limit or config.height > limit)
+        if (config.width > limit or config.height > limit or config.shape.depth() > limit)
             return error.ExtentLimitExceeded;
+        if (config.shape.depth() == 0) return error.InvalidExtent;
         if (config.shape == .cube and config.width != config.height)
             return error.InvalidExtent;
         // Vulkan specification, VkImageCreateInfo: arrayLayers must be greater
@@ -299,7 +327,7 @@ pub const Image = struct {
         // into, which is floor(log2(max(width, height))) + 1.
         if (config.mip_levels == 0 or config.mip_levels > max_mip_levels)
             return error.InvalidMipLevels;
-        const largest_side = @max(config.width, config.height);
+        const largest_side = @max(config.width, config.height, config.shape.depth());
         const levels_for_extent = @as(u32, std.math.log2_int(u32, largest_side)) + 1;
         if (config.mip_levels > levels_for_extent) return error.InvalidMipLevels;
 
@@ -307,12 +335,12 @@ pub const Image = struct {
 
         const handle = try context.device.createImage(&.{
             .flags = config.shape.createFlags(),
-            .image_type = .@"2d",
+            .image_type = config.shape.imageType(),
             .format = config.format,
             .extent = .{
                 .width = config.width,
                 .height = config.height,
-                .depth = single_depth,
+                .depth = config.shape.depth(),
             },
             .mip_levels = config.mip_levels,
             .array_layers = config.shape.layerCount(),
@@ -487,7 +515,10 @@ pub const Image = struct {
         if (!source.usage.transfer_src_bit) return error.MissingTransferSourceUsage;
         if (!self.usage.transfer_dst_bit) return error.MissingTransferDestinationUsage;
         if (region.mip_level >= self.mip_levels) return error.MipLevelOutOfRange;
-        if (region.layer >= self.shape.layerCount()) return error.LayerOutOfRange;
+        if (region.layer >= self.shape.sliceCount()) return error.LayerOutOfRange;
+        // Vulkan specification, VkBufferImageCopy: for a 3D image the
+        // subresource names layer zero and the slice is the offset's z.
+        const volume = self.shape == .texture_3d;
 
         const level_height = mipExtent(self.height, region.mip_level);
         // Written as a subtraction so a first row near the end of the level
@@ -515,10 +546,10 @@ pub const Image = struct {
                 .image_subresource = .{
                     .aspect_mask = self.kind.aspect(),
                     .mip_level = region.mip_level,
-                    .base_array_layer = region.layer,
+                    .base_array_layer = if (volume) base_array_layer else region.layer,
                     .layer_count = single_layer,
                 },
-                .image_offset = .{ .x = 0, .y = @intCast(region.first_row), .z = 0 },
+                .image_offset = .{ .x = 0, .y = @intCast(region.first_row), .z = if (volume) @intCast(region.layer) else 0 },
                 .image_extent = .{
                     .width = mipExtent(self.width, region.mip_level),
                     .height = region.row_count,
