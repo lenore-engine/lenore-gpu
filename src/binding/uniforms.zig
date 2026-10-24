@@ -180,6 +180,12 @@ pub const Light = extern struct {
     half_edge: [3]f32 = .{ 0, 0, 0 },
     half_extent: f32 = 0,
 
+    // Near plane used to bake this light's local shadow layers.
+    shadow_near: f32 = 0.025,
+    padding_shadow_0: f32 = 0,
+    padding_shadow_1: f32 = 0,
+    padding_shadow_2: f32 = 0,
+
     pub fn directional(colour: [3]f32, intensity: f32, direction: [3]f32) Light {
         return .{
             .position = .{ 0, 0, 0 },
@@ -273,13 +279,10 @@ pub const LocalShadow = extern struct {
     // The radius of every local light's emitting surface, in world units. A
     // shadow's edge softens with it, more the farther the surface it falls
     // on is behind the caster. Zero is a point and the hardest edge the map
-    // can give. One value for every light: `Light` has no lane to spare.
+    // can give. Shared authoring control for all local lights.
     source_radius: f32 = 0,
 
-    // The near plane of every layer, `LocalShadowFit`'s, which the lookup
-    // needs to turn a stored depth into a distance. The engine writes it; a
-    // caller's value is replaced.
-    near: f32 = 0,
+    padding: f32 = 0,
 };
 
 // Light from everywhere at once: a sky radiance from above and a ground

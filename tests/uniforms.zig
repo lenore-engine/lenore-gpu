@@ -80,7 +80,7 @@ test "the light record is laid out as the shader's array steps through it" {
     // Measured against the compiler's reflection in `tests/shader_reflection.zig`; this is
     // the same statement without the shader, so a change to the record fails
     // here even when the shaders are not rebuilt.
-    try testing.expectEqual(@as(usize, 80), @sizeOf(gpu.LightUniform));
+    try testing.expectEqual(@as(usize, 96), @sizeOf(gpu.LightUniform));
     try testing.expectEqual(@as(usize, 16), @alignOf(gpu.LightUniform));
     try testing.expectEqual(@as(usize, 12), @offsetOf(gpu.LightUniform, "kind"));
     try testing.expectEqual(@as(usize, 28), @offsetOf(gpu.LightUniform, "intensity"));
@@ -89,6 +89,8 @@ test "the light record is laid out as the shader's array steps through it" {
     try testing.expectEqual(@as(usize, 56), @offsetOf(gpu.LightUniform, "shadow_layer"));
     try testing.expectEqual(@as(usize, 60), @offsetOf(gpu.LightUniform, "shadow_texel_slope"));
     try testing.expectEqual(@as(usize, 76), @offsetOf(gpu.LightUniform, "half_extent"));
+    try testing.expectEqual(@as(usize, 80), @offsetOf(gpu.LightUniform, "shadow_near"));
+    try testing.expectEqual(@as(f32, 0.025), gpu.LightUniform.point(.{ 1, 1, 1 }, 1, .{ 0, 0, 0 }, 5).shadow_near);
 }
 
 test "the lights block begins its array where the shader's does" {
@@ -96,7 +98,7 @@ test "the lights block begins its array where the shader's does" {
     // case a hand-written mirror gets wrong, and the array then reads one
     // light's worth of the previous one's tail.
     try testing.expectEqual(@as(usize, 16), @offsetOf(gpu.LightsUniform, "lights"));
-    const shadow_settings = 16 + gpu.max_lights * 80;
+    const shadow_settings = 16 + gpu.max_lights * @sizeOf(gpu.LightUniform);
     try testing.expectEqual(shadow_settings, @offsetOf(gpu.LightsUniform, "local_shadow"));
     try testing.expectEqual(shadow_settings + 16, @offsetOf(gpu.LightsUniform, "shadow_view_projection"));
     const ambient = shadow_settings + 16 + gpu.max_shadow_layers * 64;
