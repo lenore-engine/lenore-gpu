@@ -970,7 +970,7 @@ pub const Renderer = struct {
             allocator,
             extent,
             depth.view,
-            frame.descriptorSetLayout(),
+            &frame,
             shaders.probe_light,
         );
         errdefer probe_light_pass.deinit();
@@ -2040,13 +2040,18 @@ pub const Renderer = struct {
         }
     }
 
+    // Consume one completed dispatch after the slot's fence has signalled.
+    pub fn probeInspection(self: *Renderer, slot: usize) ?probe_light.ProbeInspection {
+        return self.probe_light.readInspection(slot);
+    }
+
     // The probe field's light at half resolution, after the prepass and before
     // the shaded pass, as the occlusion estimate is. Null is a frame with no
     // field: the main pass then reads none of it, and the results are only
     // moved into the layout its descriptors name, once.
-    pub fn recordProbeLight(self: *Renderer, command_buffer: vk.CommandBuffer, frame_index: usize, frame: ?probe_light.Frame) void {
+    pub fn recordProbeLight(self: *Renderer, command_buffer: vk.CommandBuffer, frame_index: usize, frame: ?probe_light.Frame, inspect: bool) void {
         if (frame) |values| {
-            self.probe_light.record(command_buffer, self.depth.handle, &self.frame, frame_index, values);
+            self.probe_light.record(command_buffer, self.depth.handle, &self.frame, frame_index, values, inspect);
             self.probe_light_cleared = false;
         } else if (!self.probe_light_cleared) {
             self.probe_light.recordClear(command_buffer);

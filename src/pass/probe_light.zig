@@ -66,9 +66,10 @@ pub const Shader = struct {
     spirv: []const u32,
     vertex_entry: [*:0]const u8,
     fragment_entry: [*:0]const u8,
+    inspect_entry: [*:0]const u8,
 };
 
-pub const InitError = image.InitError ||
+pub const InitError = @import("../object/buffer.zig").InitError || image.InitError ||
     descriptors.InitError ||
     pipeline.CreateError ||
     vk.DeviceWrapper.CreateSamplerError;
@@ -90,6 +91,7 @@ pub const ProbeLightPass = struct {
     layout: vk.PipelineLayout,
     pipeline: vk.Pipeline,
     sets: Sets,
+    inspector: Inspector,
 
     // Replaced by a resize.
     irradiance: image.Image,
@@ -102,7 +104,7 @@ pub const ProbeLightPass = struct {
         allocator: Allocator,
         target: vk.Extent2D,
         depth_view: vk.ImageView,
-        frame_layout: vk.DescriptorSetLayout,
+        frame: *const FrameSet,
         shader: Shader,
     ) InitError!ProbeLightPass {
         const sampler = try createSampler(context);
@@ -113,7 +115,7 @@ pub const ProbeLightPass = struct {
         errdefer sets.deinit(context, allocator);
 
         const layout = try pipeline.createLayout(context, .{
-            .descriptor_sets = &.{ frame_layout, sets.layout },
+            .descriptor_sets = &.{ frame.descriptorSetLayout(), sets.layout },
             .push_constants = &.{push_constant_range},
         });
         errdefer context.device.destroyPipelineLayout(layout, null);
@@ -131,6 +133,9 @@ pub const ProbeLightPass = struct {
         });
         errdefer context.device.destroyPipeline(built, null);
 
+        var inspector = try Inspector.init(context, memory_allocator, allocator, frame, module, shader.inspect_entry);
+        errdefer inspector.deinit();
+
         var self: ProbeLightPass = .{
             .context = context,
             .memory_allocator = memory_allocator,
@@ -140,6 +145,7 @@ pub const ProbeLightPass = struct {
             .layout = layout,
             .pipeline = built,
             .sets = sets,
+            .inspector = inspector,
             .irradiance = undefined,
             .along = undefined,
             .target = target,
@@ -152,6 +158,7 @@ pub const ProbeLightPass = struct {
     // naming any of these must have completed. The caller drains the device.
     pub fn deinit(self: *ProbeLightPass) void {
         const device = self.context.device;
+        self.inspector.deinit();
         self.destroyImages();
         device.destroyPipeline(self.pipeline, null);
         device.destroyPipelineLayout(self.layout, null);
@@ -212,12 +219,17 @@ pub const ProbeLightPass = struct {
             .p_texel_buffer_view = &no_texel_buffers,
         }};
         self.context.device.updateDescriptorSets(&writes, null);
+        for (0..self.inspector.buffers.len) |slot| self.inspector.sets.writeImages(self.context, slot, .{
+            .depth_map = descriptors.ImageSource{ .view = depth_view, .sampler = self.sampler, .layout = ao.depth_read_layout },
+        });
     }
 
     // Points the pass's set at a field's buffers, as `probes.writeScene` does
     // the scene set's. When no frame is in flight.
     pub fn setField(self: *const ProbeLightPass, sh_buffer: *const Buffer, moment_buffer: *const Buffer) void {
         probes.writeScene(self.context, self.sets.set(0), sh_buffer, moment_buffer);
+        for (0..self.inspector.buffers.len) |slot|
+            probes.writeScene(self.context, self.inspector.sets.set(slot), sh_buffer, moment_buffer);
     }
 
     // Points the scene set's two slots at the results. At init and at each
@@ -253,20 +265,22 @@ pub const ProbeLightPass = struct {
     // results are left sampled for the main pass. The frame set is bound at
     // `frame_index`'s offsets for the light block.
     pub fn record(
-        self: *const ProbeLightPass,
+        self: *ProbeLightPass,
         command_buffer: vk.CommandBuffer,
         depth_image: vk.Image,
         frame_set: *const FrameSet,
         frame_index: usize,
         frame: Frame,
+        inspect: bool,
     ) void {
         const device = self.context.device;
         const half = self.extent();
-        const opening = [_]vk.ImageMemoryBarrier2{
+        var opening = [_]vk.ImageMemoryBarrier2{
             ao.depthToRead(depth_image),
             ao.colourBarrier(self.irradiance.handle, .discard_to_attachment),
             ao.colourBarrier(self.along.handle, .discard_to_attachment),
         };
+        if (inspect) opening[0].dst_stage_mask.compute_shader_bit = true;
         device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = opening.len,
             .p_image_memory_barriers = &opening,
@@ -301,15 +315,29 @@ pub const ProbeLightPass = struct {
         device.cmdDraw(command_buffer, ao.vertex_count, 1, 0, 0);
         device.cmdEndRendering(command_buffer);
 
-        const closing = [_]vk.ImageMemoryBarrier2{
+        if (inspect) self.inspector.record(command_buffer, frame_set, frame_index, &block);
+
+        var closing = [_]vk.ImageMemoryBarrier2{
             ao.depthToAttachment(depth_image),
             ao.colourBarrier(self.irradiance.handle, .attachment_to_sampled),
             ao.colourBarrier(self.along.handle, .attachment_to_sampled),
         };
+        if (inspect) closing[0].src_stage_mask.compute_shader_bit = true;
         device.cmdPipelineBarrier2(command_buffer, &.{
             .image_memory_barrier_count = closing.len,
             .p_image_memory_barriers = &closing,
         });
+    }
+
+    // The slot's fence must have signalled. Consume the dispatch marker so an
+    // unchanged slot cannot be mistaken for a second inspection.
+    pub fn readInspection(self: *ProbeLightPass, slot: usize) ?ProbeInspection {
+        if (!self.inspector.written[slot]) return null;
+        const bytes = self.inspector.buffers[slot].mapped() orelse return null;
+        var result: ProbeInspection = undefined;
+        @memcpy(std.mem.asBytes(&result), bytes[0..@sizeOf(ProbeInspection)]);
+        self.inspector.written[slot] = false;
+        return result;
     }
 
     // With no field the results are never read, but the main pass's
@@ -385,3 +413,145 @@ fn createSampler(context: *const Context) vk.DeviceWrapper.CreateSamplerError!vk
 // descriptorType are ignored, but the pointers are not optional.
 const no_buffers = [_]vk.DescriptorBufferInfo{};
 const no_texel_buffers = [_]vk.BufferView{};
+
+// std430 storage records: three-lane vectors begin at sixteen-byte boundaries.
+pub const ProbeCorner = extern struct {
+    cell: [3]u32 align(16),
+    probe: u32,
+    position: [3]f32 align(16),
+    backface_share: f32,
+    skipped: u32,
+    wrap: f32,
+    mean_distance: f32,
+    variance: f32,
+    distance: f32,
+    chebyshev: f32,
+    crushed: f32,
+    trilinear: f32,
+    weight: f32,
+    irradiance: [3]f32 align(16),
+    along: [3]f32 align(16),
+    visible: f32,
+    coefficient_0: [4]f32 align(16),
+};
+
+pub const ProbeInspection = extern struct {
+    pixel: [2]u32 align(16),
+    depth: f32,
+    background: u32,
+    position: [3]f32 align(16),
+    weight_sum: f32,
+    normal: [3]f32 align(16),
+    fade_share: f32,
+    to_eye: [3]f32 align(16),
+    probe_test: u32,
+    biased: [3]f32 align(16),
+    cell_base: [3]u32 align(16),
+    fraction: [3]f32 align(16),
+    open: [3]f32 align(16),
+    irradiance: [3]f32 align(16),
+    final_irradiance: [3]f32 align(16),
+    corners: [8]ProbeCorner align(16),
+};
+
+pub const inspect_bindings = blk: {
+    var result = bindings ++ [_]descriptors.Binding{
+        .{ .slot = 9, .name = "inspection", .kind = .storage_buffer, .stages = .{ .compute_bit = true } },
+    };
+    for (&result) |*binding| binding.stages = .{ .compute_bit = true };
+    break :blk result;
+};
+const InspectSets = descriptors.Sets(&inspect_bindings);
+const LightSets = descriptors.Sets(&.{.{ .slot = 2, .name = "lights", .kind = .uniform_buffer_dynamic, .stages = .{ .compute_bit = true } }});
+
+const Inspector = struct {
+    context: *const Context,
+    allocator: Allocator,
+    sets: InspectSets,
+    lights: LightSets,
+    layout: vk.PipelineLayout,
+    pipeline: vk.Pipeline,
+    buffers: []Buffer,
+    written: []bool,
+
+    fn init(context: *const Context, memory_allocator: *memory.MemoryAllocator, allocator: Allocator, frame: *const FrameSet, module: vk.ShaderModule, entry: [*:0]const u8) InitError!Inspector {
+        const frames = frame.lights.frame_count;
+        var sets = try InspectSets.init(context, allocator, @intCast(frames));
+        errdefer sets.deinit(context, allocator);
+        var lights = try LightSets.init(context, allocator, 1);
+        errdefer lights.deinit(context, allocator);
+        const info = frame.lights.descriptor();
+        context.device.updateDescriptorSets(&.{.{
+            .dst_set = lights.set(0),
+            .dst_binding = 2,
+            .dst_array_element = 0,
+            .descriptor_count = 1,
+            .descriptor_type = .uniform_buffer_dynamic,
+            .p_buffer_info = @ptrCast(&info),
+            .p_image_info = &.{},
+            .p_texel_buffer_view = &.{},
+        }}, null);
+        const layout = try pipeline.createLayout(context, .{
+            .descriptor_sets = &.{ lights.layout, sets.layout },
+            .push_constants = &.{.{ .stage_flags = .{ .compute_bit = true }, .offset = 0, .size = @sizeOf(PushConstants) }},
+        });
+        errdefer context.device.destroyPipelineLayout(layout, null);
+        const built = try pipeline.createCompute(context, .{ .layout = layout, .stage = .{ .module = module, .entry_point = entry } });
+        errdefer context.device.destroyPipeline(built, null);
+        const written = try allocator.alloc(bool, frames);
+        errdefer allocator.free(written);
+        @memset(written, false);
+        const buffers = try allocator.alloc(Buffer, frames);
+        errdefer allocator.free(buffers);
+        var made: usize = 0;
+        errdefer for (buffers[0..made]) |*buffer| buffer.deinit();
+        while (made < frames) : (made += 1) {
+            buffers[made] = try Buffer.init(context, memory_allocator, @sizeOf(ProbeInspection), .{ .storage_buffer_bit = true }, .readback);
+            const output = vk.DescriptorBufferInfo{ .buffer = buffers[made].handle, .offset = 0, .range = @sizeOf(ProbeInspection) };
+            context.device.updateDescriptorSets(&.{.{
+                .dst_set = sets.set(made),
+                .dst_binding = 9,
+                .dst_array_element = 0,
+                .descriptor_count = 1,
+                .descriptor_type = .storage_buffer,
+                .p_buffer_info = @ptrCast(&output),
+                .p_image_info = &.{},
+                .p_texel_buffer_view = &.{},
+            }}, null);
+        }
+        return .{ .context = context, .allocator = allocator, .sets = sets, .lights = lights, .layout = layout, .pipeline = built, .buffers = buffers, .written = written };
+    }
+
+    fn deinit(self: *Inspector) void {
+        for (self.buffers) |*buffer| buffer.deinit();
+        self.allocator.free(self.buffers);
+        self.allocator.free(self.written);
+        self.context.device.destroyPipeline(self.pipeline, null);
+        self.context.device.destroyPipelineLayout(self.layout, null);
+        self.sets.deinit(self.context, self.allocator);
+        self.lights.deinit(self.context, self.allocator);
+    }
+
+    fn record(self: *Inspector, command_buffer: vk.CommandBuffer, frame: *const FrameSet, slot: usize, block: *const PushConstants) void {
+        const commands = @import("../device/commands.zig");
+        // Depth and field writes must also reach the compute reader.
+        commands.recordMemoryBarrier(self.context, command_buffer, .{
+            .src_stage = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true, .compute_shader_bit = true },
+            .src_access = .{ .depth_stencil_attachment_write_bit = true, .shader_storage_write_bit = true },
+            .dst_stage = .{ .compute_shader_bit = true },
+            .dst_access = .{ .shader_read_bit = true },
+        });
+        const device = self.context.device;
+        device.cmdBindPipeline(command_buffer, .compute, self.pipeline);
+        device.cmdBindDescriptorSets(command_buffer, .compute, self.layout, 0, &.{ self.lights.set(0), self.sets.set(slot) }, &.{frame.lights.dynamicOffset(slot)});
+        device.cmdPushConstants(command_buffer, self.layout, .{ .compute_bit = true }, 0, @sizeOf(PushConstants), @ptrCast(block));
+        device.cmdDispatch(command_buffer, 1, 1, 1);
+        commands.recordMemoryBarrier(self.context, command_buffer, .{
+            .src_stage = .{ .compute_shader_bit = true },
+            .src_access = .{ .shader_storage_write_bit = true },
+            .dst_stage = .{ .host_bit = true },
+            .dst_access = .{ .host_read_bit = true },
+        });
+        self.written[slot] = true;
+    }
+};

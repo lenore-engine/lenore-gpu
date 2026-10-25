@@ -196,6 +196,8 @@ const probes = @import("pass/probes.zig");
 pub const Probes = probes;
 pub const ProbeField = probes.ProbeField;
 pub const ProbesShader = probes.Shader;
+pub const ProbeRay = probes.ProbeRay;
+pub const ProbeCoefficients = probes.ProbeCoefficients;
 
 pub const Motion = @import("pass/motion.zig");
 
@@ -441,3 +443,6 @@ pub const AtmosphereParameters = atmosphere.Parameters;
 pub const AtmosphereSun = atmosphere.Sun;
 pub const cubeDirection = atmosphere.cubeDirection;
 pub const AtmosphereBindings = atmosphere.bindings;
+
+pub const ProbeInspection = probe_light.ProbeInspection;
+pub const ProbeCorner = probe_light.ProbeCorner;

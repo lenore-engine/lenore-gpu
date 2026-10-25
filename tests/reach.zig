@@ -183,6 +183,8 @@ test "the device-facing surface is compiled" {
     _ = &gpu.ProbeField.init;
     _ = &gpu.ProbeField.deinit;
     _ = &gpu.ProbeField.settle;
+    _ = &gpu.ProbeField.inspectRays;
+    _ = &gpu.ProbeField.inspectCoefficients;
     _ = &gpu.ProbeField.prepare;
     _ = &gpu.ProbeField.recordPreparation;
     _ = &gpu.ProbeField.recordShown;
@@ -296,6 +298,9 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.recordBloom;
     _ = &gpu.Renderer.recordMeter;
     _ = &gpu.Renderer.meterCells;
+    _ = &gpu.Renderer.probeInspection;
+    _ = &gpu.Renderer.recordProbeLight;
+    _ = &gpu.ProbeLight.ProbeLightPass.readInspection;
     _ = &gpu.Renderer.recordPost;
     _ = &gpu.Renderer.setMaterialBuffer;
     _ = &gpu.Renderer.setEnvironment;

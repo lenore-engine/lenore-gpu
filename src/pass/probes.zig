@@ -54,6 +54,40 @@ pub const Triangle = extern struct {
     c: [4]f32,
 };
 
+// Mirrors `ProbeRay` in probes.slang, including the storage-array stride.
+pub const ProbeRay = extern struct {
+    direction: [3]f32 align(16),
+    distance: f32,
+    backface: u32,
+    escaped: u32,
+    primitive: u32,
+    padding: u32,
+    position: [3]f32,
+    position_padding: f32,
+    normal: [3]f32,
+    normal_padding: f32,
+    albedo: [3]f32,
+    albedo_padding: f32,
+    sun: [3]f32,
+    sun_padding: f32,
+    lamps: [3]f32,
+    lamps_padding: f32,
+    field: [3]f32,
+    field_padding: f32,
+    radiance: [3]f32,
+    radiance_padding: f32,
+};
+
+pub const ProbeCoefficients = struct {
+    roles: [4][9][4]f32,
+    shown: [9][4]f32,
+    older: u2,
+    newer: u2,
+    read: u2,
+    write: u2,
+    preparing: bool,
+};
+
 // Mirrors `UpdatePushConstants` in probes.slang.
 pub const PushConstants = extern struct {
     grid: GridParams,
@@ -65,7 +99,7 @@ pub const PushConstants = extern struct {
     first_probe: u32,
     probe_count: u32,
     max_distance: f32,
-    padding: f32 = 0,
+    max_ray_radiance: f32,
 };
 
 pub const push_constant_range: vk.PushConstantRange = .{
@@ -110,6 +144,7 @@ pub const Shader = struct {
     spirv: []const u32,
     update_entry: [*:0]const u8,
     blend_entry: [*:0]const u8,
+    rays_entry: [*:0]const u8,
 };
 
 // Points the scene set's two slots at a field's buffers, or at any storage
@@ -173,6 +208,8 @@ pub const Lighting = struct {
     ground: [3]f32 = .{ 0, 0, 0 },
     // How far a ray looks before it counts as leaving the scene, in metres.
     max_distance: f32 = 100,
+    // Maximum Rec. 709 luminance returned by one probe ray.
+    max_ray_radiance: f32 = std.math.inf(f32),
 };
 
 // The rotation applied to the rays of update `index`, as a unit quaternion
@@ -289,6 +326,7 @@ pub const ProbeField = struct {
     context: *const Context,
     allocator: Allocator,
     module: vk.ShaderModule,
+    rays_entry: [*:0]const u8,
     layout: vk.PipelineLayout,
     pipeline: vk.Pipeline,
     sets: Sets,
@@ -481,6 +519,7 @@ pub const ProbeField = struct {
             .context = context,
             .allocator = allocator,
             .module = module,
+            .rays_entry = shader.rays_entry,
             .layout = layout,
             .pipeline = update_pipeline,
             .sets = sets,
@@ -521,6 +560,119 @@ pub const ProbeField = struct {
         for (&self.sh) |*buffer| buffer.deinit();
         for (&self.moments) |*buffer| buffer.deinit();
         self.* = undefined;
+    }
+
+    // Synchronous console diagnostic. It reads the input to the next update,
+    // including a partially prepared key, without advancing the preparation.
+    pub fn inspectRays(self: *ProbeField, pool: vk.CommandPool, probe: u32, lighting: Lighting, out: []ProbeRay) !usize {
+        // Whole groups of the entry's 64 threads.
+        const count: u32 = @intCast(out.len / 64 * 64);
+        if (probe >= self.grid.probeCount()) return error.InvalidProbe;
+        if (count == 0) return error.OutputTooSmall;
+        if (lighting.lights.len > uniforms.max_lights) return error.TooManyLights;
+        try self.context.waitIdle();
+        try self.lights.upload(std.mem.sliceAsBytes(lighting.lights));
+        var output = try Buffer.init(self.context, self.triangles.memory_allocator, count * @sizeOf(ProbeRay), .{ .storage_buffer_bit = true }, .readback);
+        defer output.deinit();
+        const OutputSets = descriptors.Sets(&.{.{ .slot = 0, .name = "probe_rays", .kind = .storage_buffer, .stages = .{ .compute_bit = true } }});
+        var output_sets = try OutputSets.init(self.context, self.allocator, 1);
+        defer output_sets.deinit(self.context, self.allocator);
+        output_sets.writeBuffers(self.context, 0, .{ .probe_rays = descriptors.BufferSource{ .buffer = &output } });
+        const layout = try pipeline.createLayout(self.context, .{
+            .descriptor_sets = &.{ self.sets.layout, self.light_sets.layout, self.blend_sets.layout, output_sets.layout },
+            .push_constants = &.{push_constant_range},
+        });
+        defer self.context.device.destroyPipelineLayout(layout, null);
+        const rays_pipeline = try pipeline.createCompute(self.context, .{
+            .layout = layout,
+            .stage = .{ .module = self.module, .entry_point = self.rays_entry },
+        });
+        defer self.context.device.destroyPipeline(rays_pipeline, null);
+        const command = try commands.beginOneShot(self.context, pool);
+        errdefer self.context.device.freeCommandBuffers(pool, &.{command});
+        recordBarrier(self.context, command, .{ .all_commands_bit = true }, .{ .memory_write_bit = true });
+        // At an update boundary the next slice reads the completed working
+        // buffer. Before any preparation it reads the newer settled key.
+        const update_index: u32 = if (self.preparation == .idle) 0 else @intCast(@min(self.done / self.grid.probeCount(), self.prepared_updates));
+        const pair_value = self.roles.pair(update_index);
+        const device = self.context.device;
+        device.cmdBindPipeline(command, .compute, rays_pipeline);
+        device.cmdBindDescriptorSets(command, .compute, layout, 0, &.{ self.sets.set(Roles.setIndex(pair_value)), self.light_sets.set(0), self.blend_sets.set(0), output_sets.set(0) }, &.{});
+        var push = self.lightingPush(lighting, 0);
+        push.first_probe = probe;
+        push.probe_count = count;
+        push.rotation = .{ 0, 0, 0, 1 };
+        device.cmdPushConstants(command, layout, push_constant_range.stage_flags, 0, @sizeOf(PushConstants), @ptrCast(&push));
+        device.cmdDispatch(command, count / 64, 1, 1);
+        commands.recordMemoryBarrier(self.context, command, .{
+            .src_stage = .{ .compute_shader_bit = true },
+            .src_access = .{ .shader_storage_write_bit = true },
+            .dst_stage = .{ .host_bit = true },
+            .dst_access = .{ .host_read_bit = true },
+        });
+        try commands.submitOneShotAndWait(self.context, pool, command);
+        const bytes = output.mapped() orelse return error.BufferNotHostVisible;
+        @memcpy(std.mem.sliceAsBytes(out[0..count]), bytes[0 .. count * @sizeOf(ProbeRay)]);
+        return count;
+    }
+
+    // Reads stored coefficients without advancing updates or rebuilding the shown field.
+    pub fn inspectCoefficients(self: *ProbeField, pool: vk.CommandPool, probe: u32) !ProbeCoefficients {
+        if (probe >= self.grid.probeCount()) return error.InvalidProbe;
+        try self.context.waitIdle();
+        const role_size = sh_count * @sizeOf([4]f32);
+        const shown_size = sh_count * shown_sh_stride;
+        var output = try Buffer.init(self.context, self.triangles.memory_allocator, 4 * role_size + shown_size, .{ .transfer_dst_bit = true }, .readback);
+        defer output.deinit();
+        const command = try commands.beginOneShot(self.context, pool);
+        errdefer self.context.device.freeCommandBuffers(pool, &.{command});
+        commands.recordMemoryBarrier(self.context, command, .{
+            .src_stage = .{ .all_commands_bit = true },
+            .src_access = .{ .memory_write_bit = true },
+            .dst_stage = .{ .copy_bit = true },
+            .dst_access = .{ .transfer_read_bit = true },
+        });
+        for (&self.sh, 0..) |*source, i| {
+            try output.recordCopyFrom(source, command, .{
+                .source_offset = @as(u64, probe) * role_size,
+                .destination_offset = i * role_size,
+                .size = role_size,
+            });
+        }
+        try output.recordCopyFrom(&self.shown_sh, command, .{
+            .source_offset = @as(u64, probe) * shown_size,
+            .destination_offset = 4 * role_size,
+            .size = shown_size,
+        });
+        commands.recordMemoryBarrier(self.context, command, .{
+            .src_stage = .{ .copy_bit = true },
+            .src_access = .{ .transfer_write_bit = true },
+            .dst_stage = .{ .host_bit = true },
+            .dst_access = .{ .host_read_bit = true },
+        });
+        try commands.submitOneShotAndWait(self.context, pool, command);
+        const bytes = output.mapped() orelse return error.BufferNotHostVisible;
+        const update_index: u32 = if (self.preparation == .idle) 0 else @intCast(@min(self.done / self.grid.probeCount(), self.prepared_updates));
+        const pair_value = self.roles.pair(update_index);
+        var result: ProbeCoefficients = .{
+            .roles = undefined,
+            .shown = undefined,
+            .older = if (self.shown_alone) self.roles.newer else self.roles.older,
+            .newer = self.roles.newer,
+            .read = pair_value.read,
+            .write = pair_value.write,
+            .preparing = self.preparation != .idle,
+        };
+        @memcpy(std.mem.asBytes(&result.roles), bytes[0 .. 4 * role_size]);
+        for (&result.shown, 0..) |*coefficient, i| {
+            for (coefficient, 0..) |*lane, channel| {
+                const offset = 4 * role_size + i * shown_sh_stride + channel / 2 * @sizeOf(u32);
+                const word = std.mem.bytesToValue(u32, bytes[offset..][0..@sizeOf(u32)]);
+                const half: u16 = @truncate(word >> @as(u5, @intCast(channel % 2 * 16)));
+                lane.* = @floatCast(@as(f16, @bitCast(half)));
+            }
+        }
+        return result;
     }
 
     // Runs `iterations` updates of every probe into a new newer key and waits.
@@ -686,6 +838,7 @@ pub const ProbeField = struct {
             .first_probe = 0,
             .probe_count = self.grid.probeCount(),
             .max_distance = lighting.max_distance,
+            .max_ray_radiance = lighting.max_ray_radiance,
         };
     }
 

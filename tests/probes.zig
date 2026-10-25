@@ -13,6 +13,7 @@ test "the update's records are laid out as the shader reads them" {
     try testing.expectEqual(@as(usize, 32), @offsetOf(probes.PushConstants, "sky"));
     try testing.expectEqual(@as(usize, 64), @offsetOf(probes.PushConstants, "rotation"));
     try testing.expectEqual(@as(usize, 88), @offsetOf(probes.PushConstants, "max_distance"));
+    try testing.expectEqual(@as(usize, 92), @offsetOf(probes.PushConstants, "max_ray_radiance"));
 }
 
 test "update rotations are unit quaternions that do not repeat soon" {
