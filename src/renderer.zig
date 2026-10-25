@@ -1,3 +1,7 @@
+pub const moon_bindings = [_]descriptors.Binding{
+    .{ .slot = 22, .name = "moon_map", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+};
+const star_field = @import("object/star_field.zig");
 const std = @import("std");
 const vk = @import("vulkan");
 const atmosphere = @import("pass/atmosphere.zig");
@@ -81,7 +85,7 @@ pub const scene_extra_set_index = 4;
 // overwritten at run time.
 pub const scene_bindings = materials_module.bindings ++ environment.bindings ++
     lightmap_module.bindings ++ ao.scene_bindings ++ probes.scene_bindings ++ motion_pass.scene_bindings ++
-    probe_light.scene_bindings ++ cloud_map.bindings ++ clouds_pass.scene_bindings ++ cloud_map.high_bindings;
+    probe_light.scene_bindings ++ cloud_map.bindings ++ clouds_pass.scene_bindings ++ cloud_map.high_bindings ++ star_field.bindings ++ moon_bindings;
 
 const SceneSets = descriptors.Sets(&scene_bindings);
 
@@ -109,6 +113,8 @@ comptime {
 const MaterialSets = descriptors.Sets(&material_bindings);
 
 pub const InitError = error{
+    BufferNotHostVisible,
+    DataOutOfBounds,
     NoSupportedDepthFormat,
     NoSupportedColourFormat,
 } || image.InitError ||
@@ -793,6 +799,7 @@ pub const Renderer = struct {
 
     // What the scene set's probe slots name when no field is installed.
     probe_fallback: Buffer,
+    star_fallback: Buffer,
 
     post_sets: post.Sets,
     post_sampler: vk.Sampler,
@@ -963,6 +970,11 @@ pub const Renderer = struct {
         var probe_fallback = try Buffer.init(context, memory_allocator, 64, .{ .storage_buffer_bit = true }, .device);
         errdefer probe_fallback.deinit();
         probes.writeScene(context, scene.set(0), &probe_fallback, &probe_fallback);
+        var star_fallback = try Buffer.init(context, memory_allocator, 64, .{ .storage_buffer_bit = true }, .upload);
+        errdefer star_fallback.deinit();
+        const empty_stars: [64]u8 = @splat(0);
+        try star_fallback.upload(&empty_stars);
+        star_field.writeBuffers(context, scene.set(0), &star_fallback, &star_fallback);
 
         var probe_light_pass = try probe_light.ProbeLightPass.init(
             context,
@@ -1249,6 +1261,7 @@ pub const Renderer = struct {
             .clouds = clouds,
             .clouds_cleared = false,
             .probe_fallback = probe_fallback,
+            .star_fallback = star_fallback,
             .meter = meter_pass,
             .atmosphere = null,
             .atmosphere_shader = shaders.atmosphere,
@@ -1276,6 +1289,7 @@ pub const Renderer = struct {
         if (self.clouds) |*layer| layer.deinit();
         self.probe_light.deinit();
         self.probe_fallback.deinit();
+        self.star_fallback.deinit();
         self.ambient_occlusion.deinit();
         self.bloom.deinit();
         self.shadows.deinit();
@@ -1346,6 +1360,16 @@ pub const Renderer = struct {
         self.setEnvironment(installed);
     }
 
+    pub fn setAirglow(self: *Renderer, zenith: [3]f32) !void {
+        const drawn = if (self.atmosphere) |*value| value else return error.AtmosphereNotConfigured;
+        try drawn.setAirglow(zenith);
+    }
+
+    pub fn relightMoon(self: *Renderer, moon: atmosphere.Sun) !void {
+        const drawn = if (self.atmosphere) |*value| value else return error.AtmosphereNotConfigured;
+        try drawn.relightMoon(moon);
+    }
+
     pub fn relightSky(self: *Renderer, sun: atmosphere.Sun) !void {
         const drawn = if (self.atmosphere) |*value| value else return error.AtmosphereNotConfigured;
         try drawn.relight(sun);
@@ -1388,10 +1412,24 @@ pub const Renderer = struct {
         self.lightmap_ready = true;
     }
 
-    // Points the scene set at a cloud layer's textures. The engine writes
+    // Points the scene set at the star map. The engine writes
     // black fallbacks right after creating the renderer, which owns no
     // texture cache to make them, so the slots are never unwritten when a
     // frame records.
+    pub fn setMoonMap(self: *Renderer, map: texture_cache.Bound) void {
+        star_field.writeImage(self.context, self.scene.set(0), map, moon_bindings[0].slot);
+    }
+
+    pub fn setStarMap(self: *Renderer, map: texture_cache.Bound) void {
+        star_field.writeMap(self.context, self.scene.set(0), map);
+    }
+
+    // Both resources remain alive until the device is idle again.
+    pub fn setStars(self: *Renderer, field: *const star_field.Field, map: texture_cache.Bound) void {
+        star_field.writeBuffers(self.context, self.scene.set(0), &field.offsets, &field.stars);
+        self.setStarMap(map);
+    }
+
     pub fn setHighClouds(self: *Renderer, source: texture_cache.Bound, fibres: texture_cache.Bound) void {
         cloud_map.writeHigh(self.context, self.scene.set(0), source, fibres);
     }

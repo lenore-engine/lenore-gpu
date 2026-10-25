@@ -394,6 +394,8 @@ pub const FrameSet = struct {
         // None by default: a zero period.
         clouds: uniforms.Clouds = .{},
         high_clouds: uniforms.HighClouds = .{},
+        stars: uniforms.Stars = .{},
+        moon: uniforms.Moon = .{},
     };
 
     // Fill one frame's slot. The caller has waited on that slot's fence; see
@@ -413,6 +415,8 @@ pub const FrameSet = struct {
         self.lights.slice(frame)[0].halo = contents.halo;
         self.lights.slice(frame)[0].clouds = contents.clouds;
         self.lights.slice(frame)[0].high_clouds = contents.high_clouds;
+        self.lights.slice(frame)[0].stars = contents.stars;
+        self.lights.slice(frame)[0].moon = contents.moon;
         self.sun_shadow.slice(frame)[0] = contents.sun_shadow;
     }
 

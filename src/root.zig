@@ -441,8 +441,17 @@ pub const AtmospherePass = atmosphere.AtmospherePass;
 pub const AtmosphereShader = atmosphere.Shader;
 pub const AtmosphereParameters = atmosphere.Parameters;
 pub const AtmosphereSun = atmosphere.Sun;
+pub const AtmospherePush = atmosphere.Push;
 pub const cubeDirection = atmosphere.cubeDirection;
 pub const AtmosphereBindings = atmosphere.bindings;
 
 pub const ProbeInspection = probe_light.ProbeInspection;
 pub const ProbeCorner = probe_light.ProbeCorner;
+
+pub const Moon = uniforms.Moon;
+pub const moon_bindings = @import("renderer.zig").moon_bindings;
+pub const moonMapSampler = starMapSampler;
+pub const Stars = uniforms.Stars;
+pub const StarField = @import("object/star_field.zig").Field;
+pub const star_bindings = @import("object/star_field.zig").bindings;
+pub const starMapSampler = @import("object/star_field.zig").sampler_config;

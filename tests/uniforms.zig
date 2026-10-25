@@ -112,9 +112,9 @@ test "the lights block begins its array where the shader's does" {
     try testing.expectEqual(ambient + 80, @offsetOf(gpu.LightsUniform, "halo"));
     try testing.expectEqual(ambient + 96, @offsetOf(gpu.LightsUniform, "clouds"));
     try testing.expectEqual(ambient + 208, @offsetOf(gpu.LightsUniform, "high_clouds"));
-    try testing.expectEqual(ambient + 592, @offsetOf(gpu.LightsUniform, "box_occlusion"));
-    try testing.expectEqual(ambient + 608, @offsetOf(gpu.LightsUniform, "occluders"));
-    try testing.expectEqual(@as(usize, ambient + 608 + gpu.max_occluders * 32), @sizeOf(gpu.LightsUniform));
+    try testing.expectEqual(ambient + 608, @offsetOf(gpu.LightsUniform, "box_occlusion"));
+    try testing.expectEqual(ambient + 624, @offsetOf(gpu.LightsUniform, "occluders"));
+    try testing.expectEqual(@as(usize, ambient + 624 + gpu.max_occluders * 32 + @sizeOf(gpu.Stars) + @sizeOf(gpu.Moon)), @sizeOf(gpu.LightsUniform));
     // Vulkan specification, Limits: maxUniformBufferRange is at least 16384.
     try testing.expect(@sizeOf(gpu.LightsUniform) <= 16384);
 }
@@ -302,11 +302,11 @@ test "a jittered projection moves every point by the offset in device coordinate
     }
 }
 
-test "the high cloud sheet occupies twenty-four sixteen-byte rows" {
-    try testing.expectEqual(@as(usize, 384), @sizeOf(gpu.HighClouds));
+test "the high cloud sheet occupies twenty-five sixteen-byte rows" {
+    try testing.expectEqual(@as(usize, 400), @sizeOf(gpu.HighClouds));
     try testing.expectEqual(@as(usize, 16), @alignOf(gpu.HighClouds));
-    const names = .{ "offset", "period", "cover", "altitude", "cirrus_depth", "sheet_depth", "sheet", "wind", "macro_period", "planet_radius", "sun", "padding_sun", "haze", "padding_haze", "fibre_period", "fibre_contrast", "padding_fibres", "bend" };
-    const offsets = .{ 0, 8, 12, 16, 20, 24, 28, 32, 40, 44, 48, 60, 64, 76, 80, 88, 92, 96 };
+    const names = .{ "offset", "period", "cover", "altitude", "cirrus_depth", "sheet_depth", "sheet", "wind", "macro_period", "planet_radius", "sun", "padding_sun", "haze", "padding_haze", "fibre_period", "fibre_contrast", "padding_fibres", "bend", "toward_sun", "padding_direction" };
+    const offsets = .{ 0, 8, 12, 16, 20, 24, 28, 32, 40, 44, 48, 60, 64, 76, 80, 88, 92, 96, 384, 396 };
     inline for (names, offsets) |name, offset| try testing.expectEqual(@as(usize, offset), @offsetOf(gpu.HighClouds, name));
 }
 
@@ -323,4 +323,24 @@ test "occluder packing states the count and radius and preserves unused entries"
     try testing.expectEqual(@as(u32, 0), block.box_occlusion.count);
     try testing.expectEqual(@as(usize, 32), @sizeOf(gpu.OccluderBox));
     try testing.expectEqual(@as(usize, 16), @offsetOf(gpu.OccluderBox, "max"));
+}
+
+test "stars uniform rows and disabled defaults" {
+    try testing.expectEqual(@as(usize, 80), @sizeOf(gpu.Stars));
+    try testing.expectEqual(@as(usize, 48), @offsetOf(gpu.Stars, "zenith_transmittance"));
+    try testing.expectEqual(@as(usize, 64), @offsetOf(gpu.Stars, "map_gain"));
+    try testing.expectEqual(@as(usize, 76), @offsetOf(gpu.Stars, "count"));
+    try testing.expectEqual(@as(u32, 0), (gpu.Stars{}).count);
+}
+
+test "moon std140 layout and absent default" {
+    try testing.expectEqual(@as(usize, 64), @sizeOf(gpu.Moon));
+    try testing.expectEqual(@as(usize, 12), @offsetOf(gpu.Moon, "light_index"));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(gpu.Moon, "toward_sun"));
+    try testing.expectEqual(@as(usize, 28), @offsetOf(gpu.Moon, "earthshine"));
+    try testing.expectEqual(@as(usize, 32), @offsetOf(gpu.Moon, "north"));
+    try testing.expectEqual(@as(usize, 44), @offsetOf(gpu.Moon, "albedo_mean"));
+    try testing.expectEqual(@as(usize, 48), @offsetOf(gpu.Moon, "radiance"));
+    try testing.expectEqual(@as(usize, 60), @offsetOf(gpu.Moon, "sin_radius"));
+    try testing.expectEqual(@as(u32, 0xffffffff), (gpu.Moon{}).light_index);
 }

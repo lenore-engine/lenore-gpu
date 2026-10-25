@@ -44,11 +44,15 @@ pub const levels: u32 = 8;
 //   6  upper intercept, aerosol, ozone, Mie g
 //   7  least and most samples, the viewer's altitude, unused
 //   8  ground albedo, unused
-pub const Parameters = extern struct { rows: [9][4]f32 };
+//   9  airglow bottom and top radii, scattered field, unused
+pub const Parameters = extern struct { rows: [10][4]f32 };
 
 // What changes with the time of day: the direction toward the sun and its
-// irradiance above the atmosphere. Pushed, since it is all a relight changes.
+// irradiance above the atmosphere.
 pub const Sun = extern struct { toward_sun: [3]f32, top: f32 };
+
+// Both directional sources and the independent airglow zenith radiance.
+pub const Push = extern struct { toward_sun: [3]f32, top: f32, toward_moon: [3]f32, moon_top: f32, airglow: [3]f32, pad: f32 = 0 };
 
 pub const Shader = struct { spirv: []const u32, compute_entry: [*:0]const u8 };
 
@@ -63,7 +67,7 @@ const Sets = descriptors.Sets(&bindings);
 const push_range: vk.PushConstantRange = .{
     .stage_flags = .{ .compute_bit = true },
     .offset = 0,
-    .size = @sizeOf(Sun),
+    .size = @sizeOf(Push),
 };
 
 // The direction a point on a cube face stands for. Vulkan specification, Cube
@@ -102,6 +106,8 @@ pub const AtmospherePass = struct {
     // The environment's sampler, which the cube is bound with.
     sampler: vk.Sampler,
     sun: Sun = .{ .toward_sun = .{ 0, 1, 0 }, .top = 1 },
+    moon: Sun = .{ .toward_sun = .{ 0, 1, 0 }, .top = 0 },
+    airglow: [3]f32 = .{ 0, 0, 0 },
     // Set by a relight; the next `record` renders the cube and clears it.
     dirty: bool = true,
     // Whether the cube has been rendered once, so its contents and layout are
@@ -218,6 +224,16 @@ pub const AtmospherePass = struct {
     // length; one that is zero or not finite, or a negative irradiance, is
     // refused and leaves the pending sun as it was.
     pub fn relight(self: *AtmospherePass, sun: Sun) error{InvalidSun}!void {
+        self.sun = try normalise(sun);
+        self.dirty = true;
+    }
+
+    pub fn relightMoon(self: *AtmospherePass, moon: Sun) error{InvalidSun}!void {
+        self.moon = try normalise(moon);
+        self.dirty = true;
+    }
+
+    fn normalise(sun: Sun) error{InvalidSun}!Sun {
         var scale: f32 = 0;
         for (sun.toward_sun) |c| {
             if (!std.math.isFinite(c)) return error.InvalidSun;
@@ -227,11 +243,16 @@ pub const AtmospherePass = struct {
         // Scaled by the largest component first, so squaring cannot overflow.
         const d = @as(@Vector(3, f32), sun.toward_sun) / @as(@Vector(3, f32), @splat(scale));
         const toward = d / @as(@Vector(3, f32), @splat(@sqrt(@reduce(.Add, d * d))));
-        self.sun = .{ .toward_sun = toward, .top = sun.top };
+        return .{ .toward_sun = toward, .top = sun.top };
+    }
+
+    pub fn setAirglow(self: *AtmospherePass, zenith: [3]f32) error{InvalidAirglow}!void {
+        for (zenith) |c| if (!std.math.isFinite(c) or c < 0) return error.InvalidAirglow;
+        self.airglow = zenith;
         self.dirty = true;
     }
 
-    // Renders the cube and its mips if the sun moved since the last render;
+    // Renders the cube and its mips if the sun or airglow changed;
     // records nothing otherwise. In the frame's own command buffer, before the
     // main pass that samples it.
     //
@@ -281,7 +302,8 @@ pub const AtmospherePass = struct {
 
         device.cmdBindPipeline(cmd, .compute, self.pipeline);
         device.cmdBindDescriptorSets(cmd, .compute, self.layout, 0, &.{self.sets.set(0)}, &.{});
-        device.cmdPushConstants(cmd, self.layout, push_range.stage_flags, 0, @sizeOf(Sun), @ptrCast(&self.sun));
+        const push: Push = .{ .toward_sun = self.sun.toward_sun, .top = self.sun.top, .toward_moon = self.moon.toward_sun, .moon_top = self.moon.top, .airglow = self.airglow };
+        device.cmdPushConstants(cmd, self.layout, push_range.stage_flags, 0, @sizeOf(Push), @ptrCast(&push));
         // Eight by eight texels a group, the shader's local size; a face a
         // layer of the dispatch.
         device.cmdDispatch(cmd, extent / 8, extent / 8, 6);
@@ -430,6 +452,9 @@ fn validate(parameters: Parameters, transmittance: Bound, multiple: Bound) !void
     };
     const radii = parameters.rows[0];
     const samples = parameters.rows[7];
+    const glow = parameters.rows[9];
+    if (glow[0] < radii[0] or glow[1] <= glow[0] or glow[1] > radii[1] or
+        radii[0] + samples[2] >= glow[0] or glow[2] < 0) return error.InvalidAtmosphereParameters;
     if (radii[0] <= 0 or radii[1] <= radii[0] or radii[2] <= 0 or radii[3] <= 0 or
         @abs(parameters.rows[6][3]) >= 1 or
         samples[0] < 1 or samples[1] < samples[0] or samples[1] > 1024 or

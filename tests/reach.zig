@@ -22,6 +22,9 @@ test "the device-facing surface is compiled" {
     _ = &gpu.AtmospherePass.recordReadback;
     _ = &gpu.Renderer.setAtmosphere;
     _ = &gpu.Renderer.relightSky;
+    _ = &gpu.Renderer.relightMoon;
+    _ = &gpu.Renderer.setMoonMap;
+    _ = &gpu.Renderer.setAirglow;
     _ = &gpu.Renderer.recordSky;
     _ = &gpu.Renderer.recordSkyReadback;
     _ = &gpu.Motion.create;
@@ -307,6 +310,10 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.setLightmap;
     _ = &gpu.Renderer.setClouds;
     _ = &gpu.Renderer.setHighClouds;
+    _ = &gpu.Renderer.setStars;
+    _ = &gpu.Renderer.setStarMap;
+    _ = &gpu.StarField.init;
+    _ = &gpu.StarField.deinit;
     _ = &gpu.Renderer.setProbeField;
     _ = &gpu.Renderer.setMaterialTextures;
     _ = &gpu.Renderer.clearMaterials;

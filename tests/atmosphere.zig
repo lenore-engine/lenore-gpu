@@ -40,6 +40,49 @@ test "ambient keeps the shader block offsets and enables reflected ambient by de
     try testing.expectEqual(@as(usize, 28), @offsetOf(gpu.AmbientUniform, "padding_1"));
     const ambient: gpu.AmbientUniform = .{};
     try testing.expectEqual(@as(f32, 1), ambient.reflected);
-    try testing.expectEqual(@as(usize, 144), @sizeOf(gpu.AtmosphereParameters));
+    try testing.expectEqual(@as(usize, 160), @sizeOf(gpu.AtmosphereParameters));
     try testing.expectEqual(@as(usize, 16), @sizeOf(gpu.AtmosphereSun));
+}
+
+test "airglow push layout and validation preserve pending values on error" {
+    try testing.expectEqual(@as(usize, 48), @sizeOf(gpu.AtmospherePush));
+    try testing.expectEqual(@as(usize, 0), @offsetOf(gpu.AtmospherePush, "toward_sun"));
+    try testing.expectEqual(@as(usize, 12), @offsetOf(gpu.AtmospherePush, "top"));
+    try testing.expectEqual(@as(usize, 32), @offsetOf(gpu.AtmospherePush, "airglow"));
+    try testing.expectEqual(@as(usize, 44), @offsetOf(gpu.AtmospherePush, "pad"));
+    var pass: gpu.AtmospherePass = undefined;
+    pass.airglow = .{ 0, 0, 0 };
+    pass.dirty = false;
+    const zenith: [3]f32 = .{ 0.0012, 0.0020, 0.0014 };
+    try pass.setAirglow(zenith);
+    try testing.expect(pass.dirty);
+    pass.dirty = false;
+    for ([_]f32{ -1, std.math.inf(f32), std.math.nan(f32) }) |value| {
+        try testing.expectError(error.InvalidAirglow, pass.setAirglow(.{ 0, value, 0 }));
+        try testing.expectEqual(zenith, pass.airglow);
+        try testing.expect(!pass.dirty);
+    }
+}
+
+test "moon relight normalises, accepts zero, preserves state on invalid input" {
+    var pass: gpu.AtmospherePass = undefined;
+    pass.dirty = false;
+    try pass.relightMoon(.{ .toward_sun = .{ 0, 2, 0 }, .top = 1 });
+    try testing.expectEqual([3]f32{ 0, 1, 0 }, pass.moon.toward_sun);
+    try testing.expect(pass.dirty);
+    try pass.relightMoon(.{ .toward_sun = .{ 0, 1, 0 }, .top = 0 });
+    pass.dirty = false;
+    const before = pass.moon;
+    for ([_]gpu.AtmosphereSun{
+        .{ .toward_sun = .{ 0, 0, 0 }, .top = 1 },
+        .{ .toward_sun = .{ 0, 1, 0 }, .top = -1 },
+        .{ .toward_sun = .{ std.math.nan(f32), 1, 0 }, .top = 1 },
+        .{ .toward_sun = .{ 0, 1, 0 }, .top = std.math.inf(f32) },
+    }) |invalid| {
+        try testing.expectError(error.InvalidSun, pass.relightMoon(invalid));
+        try testing.expectEqualDeep(before, pass.moon);
+        try testing.expect(!pass.dirty);
+    }
+    try testing.expectEqual(@as(usize, 16), @offsetOf(gpu.AtmospherePush, "toward_moon"));
+    try testing.expectEqual(@as(usize, 28), @offsetOf(gpu.AtmospherePush, "moon_top"));
 }

@@ -469,6 +469,34 @@ pub const HighClouds = extern struct {
     fibre_contrast: f32 = 0.35,
     padding_fibres: f32 = 0,
     bend: [18][4]f32 = @splat(.{ 0, 0, 0, 0 }),
+    toward_sun: [3]f32 = .{ 0, 1, 0 },
+    padding_direction: f32 = 0,
+};
+
+pub const Moon = extern struct {
+    toward_moon: [3]f32 align(16) = .{ 0, 1, 0 },
+    light_index: u32 = 0xffffffff,
+    toward_sun: [3]f32 = .{ 0, 1, 0 },
+    earthshine: f32 = 0.002,
+    north: [3]f32 = .{ 0, 0, 1 },
+    albedo_mean: f32 = 1,
+    // The full disc's mean radiance as drawn, and the scale of its glow. The
+    // app chooses it for the picture: the Moon's real surface is far past
+    // any exposure that shows its ground.
+    radiance: [3]f32 = .{ 0, 0, 0 },
+    // The sine of the disc's angular radius as drawn, which the app may make
+    // larger than the Moon's own 0.259 degrees.
+    sin_radius: f32 = 0.0045204,
+};
+
+pub const Stars = extern struct {
+    to_sky: [3][4]f32 align(16) = @splat(.{ 0, 0, 0, 0 }),
+    zenith_transmittance: [3]f32 = .{ 0, 0, 0 },
+    gain: f32 = 0,
+    map_gain: f32 = 0,
+    sigma_pixels: f32 = 0.7,
+    cells_per_face: u32 = 0,
+    count: u32 = 0,
 };
 
 // The light block, read by every shaded fragment.
@@ -499,6 +527,8 @@ pub const Lights = extern struct {
     high_clouds: HighClouds,
     box_occlusion: BoxOcclusionParams,
     occluders: [max_occluders]OccluderBox,
+    stars: Stars = .{},
+    moon: Moon = .{},
 
     // Write a frame's lights into the block.
     //
