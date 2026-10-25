@@ -80,7 +80,7 @@ test "the light record is laid out as the shader's array steps through it" {
     // Measured against the compiler's reflection in `tests/shader_reflection.zig`; this is
     // the same statement without the shader, so a change to the record fails
     // here even when the shaders are not rebuilt.
-    try testing.expectEqual(@as(usize, 96), @sizeOf(gpu.LightUniform));
+    try testing.expectEqual(@as(usize, 128), @sizeOf(gpu.LightUniform));
     try testing.expectEqual(@as(usize, 16), @alignOf(gpu.LightUniform));
     try testing.expectEqual(@as(usize, 12), @offsetOf(gpu.LightUniform, "kind"));
     try testing.expectEqual(@as(usize, 28), @offsetOf(gpu.LightUniform, "intensity"));
@@ -90,6 +90,10 @@ test "the light record is laid out as the shader's array steps through it" {
     try testing.expectEqual(@as(usize, 60), @offsetOf(gpu.LightUniform, "shadow_texel_slope"));
     try testing.expectEqual(@as(usize, 76), @offsetOf(gpu.LightUniform, "half_extent"));
     try testing.expectEqual(@as(usize, 80), @offsetOf(gpu.LightUniform, "shadow_near"));
+    try testing.expectEqual(@as(usize, 84), @offsetOf(gpu.LightUniform, "clip_enabled"));
+    try testing.expectEqual(@as(usize, 96), @offsetOf(gpu.LightUniform, "clip_min"));
+    try testing.expectEqual(@as(usize, 112), @offsetOf(gpu.LightUniform, "clip_max"));
+    try testing.expectEqual(@as(u32, 0), gpu.LightUniform.point(.{ 1, 1, 1 }, 1, .{ 0, 0, 0 }, 5).clip_enabled);
     try testing.expectEqual(@as(f32, 0.025), gpu.LightUniform.point(.{ 1, 1, 1 }, 1, .{ 0, 0, 0 }, 5).shadow_near);
 }
 
@@ -108,7 +112,9 @@ test "the lights block begins its array where the shader's does" {
     try testing.expectEqual(ambient + 80, @offsetOf(gpu.LightsUniform, "halo"));
     try testing.expectEqual(ambient + 96, @offsetOf(gpu.LightsUniform, "clouds"));
     try testing.expectEqual(ambient + 208, @offsetOf(gpu.LightsUniform, "high_clouds"));
-    try testing.expectEqual(@as(usize, ambient + 592), @sizeOf(gpu.LightsUniform));
+    try testing.expectEqual(ambient + 592, @offsetOf(gpu.LightsUniform, "box_occlusion"));
+    try testing.expectEqual(ambient + 608, @offsetOf(gpu.LightsUniform, "occluders"));
+    try testing.expectEqual(@as(usize, ambient + 608 + gpu.max_occluders * 32), @sizeOf(gpu.LightsUniform));
     // Vulkan specification, Limits: maxUniformBufferRange is at least 16384.
     try testing.expect(@sizeOf(gpu.LightsUniform) <= 16384);
 }
@@ -302,4 +308,19 @@ test "the high cloud sheet occupies twenty-four sixteen-byte rows" {
     const names = .{ "offset", "period", "cover", "altitude", "cirrus_depth", "sheet_depth", "sheet", "wind", "macro_period", "planet_radius", "sun", "padding_sun", "haze", "padding_haze", "fibre_period", "fibre_contrast", "padding_fibres", "bend" };
     const offsets = .{ 0, 8, 12, 16, 20, 24, 28, 32, 40, 44, 48, 60, 64, 76, 80, 88, 92, 96 };
     inline for (names, offsets) |name, offset| try testing.expectEqual(@as(usize, offset), @offsetOf(gpu.HighClouds, name));
+}
+
+test "occluder packing states the count and radius and preserves unused entries" {
+    const box: gpu.OccluderBox = .{ .min = .{ -1, 0, -2 }, .max = .{ 1, 0.75, 2 } };
+    var block: gpu.LightsUniform = undefined;
+    block.occluders[1] = box;
+    block.fillOccluders(.{ .boxes = &.{box}, .radius = 1.25 });
+    try testing.expectEqual(@as(u32, 1), block.box_occlusion.count);
+    try testing.expectEqual(@as(f32, 1.25), block.box_occlusion.radius);
+    try testing.expectEqualDeep(box, block.occluders[0]);
+    try testing.expectEqualDeep(box, block.occluders[1]);
+    block.fillOccluders(.{});
+    try testing.expectEqual(@as(u32, 0), block.box_occlusion.count);
+    try testing.expectEqual(@as(usize, 32), @sizeOf(gpu.OccluderBox));
+    try testing.expectEqual(@as(usize, 16), @offsetOf(gpu.OccluderBox, "max"));
 }

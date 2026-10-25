@@ -254,3 +254,67 @@ test "joint poses occupy consecutive live runs within a doubled ring" {
     frame_set.joints.count = storage.len;
     try testing.expectEqual(gpu.FrameCapacity{ .instances = 3, .joints = 4 }, frame_set.capacity());
 }
+
+test "clipped lights require finite ordered bounds even without shadows" {
+    var lamp = gpu.LightUniform.point(.{ 1, 1, 1 }, 5, .{ 0, 2, 0 }, 8);
+    var frame: gpu.FrameContents = .{
+        .camera = any_camera,
+        .models = &.{},
+        .joints = &.{},
+        .lights = &.{},
+    };
+    frame.lights = (&lamp)[0..1];
+    lamp.clip_enabled = 1;
+    lamp.clip_min = .{ -1, -1, -1 };
+    lamp.clip_max = .{ 1, 1, 1 };
+    const capacity: gpu.FrameCapacity = .{ .instances = 0, .joints = 0 };
+    try gpu.validateFrameContents(capacity, frame);
+    for (0..3) |axis| {
+        lamp.clip_min[axis] = 2;
+        try testing.expectError(error.InvalidLightClip, gpu.validateFrameContents(capacity, frame));
+        lamp.clip_min[axis] = std.math.nan(f32);
+        try testing.expectError(error.InvalidLightClip, gpu.validateFrameContents(capacity, frame));
+        lamp.clip_min[axis] = -1;
+        lamp.clip_max[axis] = std.math.inf(f32);
+        try testing.expectError(error.InvalidLightClip, gpu.validateFrameContents(capacity, frame));
+        lamp.clip_max[axis] = 1;
+    }
+    lamp.clip_min = lamp.clip_max;
+    try gpu.validateFrameContents(capacity, frame);
+    lamp.clip_enabled = 0;
+    lamp.clip_min[0] = std.math.nan(f32);
+    try gpu.validateFrameContents(capacity, frame);
+}
+
+test "occluders reject excess count, nonfinite or inverted boxes and invalid radius" {
+    const box: gpu.OccluderBox = .{ .min = .{ 0, 0, 0 }, .max = .{ 1, 1, 1 } };
+    var frame: gpu.FrameSet.Frame = .{ .camera = any_camera, .models = &.{}, .joints = &.{}, .lights = &.{} };
+    const capacity: gpu.FrameCapacity = .{ .instances = 0, .joints = 0 };
+    const full: [gpu.max_occluders]gpu.OccluderBox = @splat(box);
+    frame.box_occlusion.boxes = &full;
+    try gpu.validateFrameContents(capacity, frame);
+    const excess: [gpu.max_occluders + 1]gpu.OccluderBox = @splat(box);
+    frame.box_occlusion.boxes = &excess;
+    try testing.expectError(error.OccluderCapacityExceeded, gpu.validateFrameContents(capacity, frame));
+    for (0..3) |axis| {
+        var bad = box;
+        bad.min[axis] = 2;
+        frame.box_occlusion.boxes = &.{bad};
+        try testing.expectError(error.InvalidOccluderBox, gpu.validateFrameContents(capacity, frame));
+        for ([_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32) }) |value| {
+            bad = box;
+            bad.min[axis] = value;
+            frame.box_occlusion.boxes = &.{bad};
+            try testing.expectError(error.InvalidOccluderBox, gpu.validateFrameContents(capacity, frame));
+            bad = box;
+            bad.max[axis] = value;
+            frame.box_occlusion.boxes = &.{bad};
+            try testing.expectError(error.InvalidOccluderBox, gpu.validateFrameContents(capacity, frame));
+        }
+    }
+    frame.box_occlusion.boxes = &.{box};
+    for ([_]f32{ 0, -1, std.math.nan(f32), std.math.inf(f32) }) |radius| {
+        frame.box_occlusion.radius = radius;
+        try testing.expectError(error.InvalidOcclusionRadius, gpu.validateFrameContents(capacity, frame));
+    }
+}

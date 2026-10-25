@@ -73,8 +73,8 @@ pub const PushConstants = extern struct {
     radius: f32,
     pixels_per_unit: f32,
     intensity: f32,
-    bias: f32,
-    direction: [2]f32,
+    // Slang's float2 starts at an eight-byte boundary after intensity.
+    direction: [2]f32 align(8),
     // `Camera.jitter`'s offset, which the reconstruction takes back out.
     jitter: [2]f32,
 };
@@ -97,7 +97,6 @@ pub const Frame = struct {
     pixels_per_unit: f32,
     radius: f32,
     intensity: f32,
-    bias: f32,
     // The sub-pixel offset the frame's projection carries, in the framebuffer's
     // device coordinates; zero when unjittered.
     jitter: [2]f32 = .{ 0, 0 },
@@ -194,7 +193,6 @@ pub fn pushFor(frame: Frame, extent: vk.Extent2D, direction: [2]f32) PushConstan
         .radius = frame.radius,
         .pixels_per_unit = frame.pixels_per_unit * 0.5,
         .intensity = frame.intensity,
-        .bias = frame.bias,
         .direction = direction,
         .jitter = frame.jitter,
     };

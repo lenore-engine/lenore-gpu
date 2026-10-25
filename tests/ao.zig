@@ -40,13 +40,14 @@ test "the push block spaces taps in the half-resolution texels" {
         .pixels_per_unit = 800,
         .radius = 0.5,
         .intensity = 1,
-        .bias = 0.01,
     };
     const push = ao.pushFor(frame, .{ .width = 400, .height = 200 }, .{ 1, 0 });
     try testing.expectEqual(@as(f32, 400), push.pixels_per_unit);
     try testing.expectEqual([2]f32{ 1.0 / 400.0, 1.0 / 200.0 }, push.texel);
     try testing.expectEqual([2]f32{ 1, 0 }, push.direction);
     try testing.expectEqual(@as(usize, 56), @sizeOf(ao.PushConstants));
+    try testing.expectEqual(@as(usize, 40), @offsetOf(ao.PushConstants, "direction"));
+    try testing.expectEqual(@as(usize, 48), @offsetOf(ao.PushConstants, "jitter"));
 }
 
 // The camera depth leaves the prepass as an attachment, is read here, and has

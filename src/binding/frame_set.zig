@@ -122,6 +122,10 @@ pub const UpdateError = error{
     // `uniforms.max_lights` rather than a size chosen at init: the shader's
     // array is fixed, so widening it is a change to both sides.
     LightCapacityExceeded,
+    InvalidLightClip,
+    OccluderCapacityExceeded,
+    InvalidOccluderBox,
+    InvalidOcclusionRadius,
 
     // More joint matrices than the ring was built for. The scene's own plan
     // reports this first, against the same bound; this is the check that stands
@@ -196,7 +200,22 @@ pub fn validate(capacity: Capacity, contents: FrameSet.Frame) UpdateError!void {
     if (contents.lights.len > uniforms.max_lights) return error.LightCapacityExceeded;
     if (contents.shadow_view_projections.len > uniforms.max_shadow_layers)
         return error.ShadowLayerCapacityExceeded;
+    const occlusion = contents.box_occlusion;
+    if (occlusion.boxes.len > uniforms.max_occluders) return error.OccluderCapacityExceeded;
+    if (!std.math.isFinite(occlusion.radius) or occlusion.radius <= 0) return error.InvalidOcclusionRadius;
+    for (occlusion.boxes) |box| {
+        for (box.min, box.max) |lo, hi| {
+            if (!std.math.isFinite(lo) or !std.math.isFinite(hi) or lo > hi)
+                return error.InvalidOccluderBox;
+        }
+    }
     for (contents.lights) |light| {
+        if (light.clip_enabled != 0) {
+            for (light.clip_min, light.clip_max) |lo, hi| {
+                if (!std.math.isFinite(lo) or !std.math.isFinite(hi) or lo > hi)
+                    return error.InvalidLightClip;
+            }
+        }
         if (light.shadow_layer == uniforms.no_shadow_layer) continue;
         const layers: u32 = switch (light.kind) {
             .spot => 1,
@@ -353,6 +372,7 @@ pub const FrameSet = struct {
         joints: []const Joint,
         previous_joints: []const Joint = &.{},
         lights: []const uniforms.Light,
+        box_occlusion: uniforms.BoxOcclusion = .{},
 
         // Defaulted to the off state, which is what a frame that casts no sun
         // shadow carries: it is a supported configuration and not an omission,
@@ -385,6 +405,7 @@ pub const FrameSet = struct {
         @memcpy(self.instances.slice(frame)[0..contents.models.len], contents.models);
         writeJointPoses(self.joints.slice(frame), contents.joints, contents.previous_joints);
         self.lights.slice(frame)[0].fill(contents.lights);
+        self.lights.slice(frame)[0].fillOccluders(contents.box_occlusion);
         self.lights.slice(frame)[0].fillShadows(contents.local_shadow, contents.shadow_view_projections);
         self.lights.slice(frame)[0].ambient = contents.ambient;
         self.lights.slice(frame)[0].probe_grid = contents.probe_grid;

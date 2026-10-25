@@ -109,6 +109,29 @@ pub const max_lights = 16;
 // maxUniformBufferRange). Closed by what Reclaim's base needs lit at once.
 pub const max_shadow_layers = 24;
 
+// DECIDE: provisional. Close by measuring the furniture count and fragment
+// cost in Reclaim's furnished base on the device.
+pub const max_occluders = 32;
+
+pub const OccluderBox = extern struct {
+    min: [3]f32 align(16),
+    padding_min: f32 = 0,
+    max: [3]f32 align(16),
+    padding_max: f32 = 0,
+};
+
+// Borrowed world-space boxes, read during the frame update. Empty is off.
+pub const BoxOcclusion = struct {
+    boxes: []const OccluderBox = &.{},
+    radius: f32 = 1,
+};
+
+pub const BoxOcclusionParams = extern struct {
+    count: u32,
+    radius: f32,
+    padding: [2]u32 = @splat(0),
+};
+
 // The value of `Light.shadow_layer` for a light that casts no shadow.
 pub const no_shadow_layer: u32 = std.math.maxInt(u32);
 
@@ -182,9 +205,14 @@ pub const Light = extern struct {
 
     // Near plane used to bake this light's local shadow layers.
     shadow_near: f32 = 0.025,
-    padding_shadow_0: f32 = 0,
+    // World-space bounds, active only when clip_enabled is nonzero.
+    clip_enabled: u32 = 0,
     padding_shadow_1: f32 = 0,
     padding_shadow_2: f32 = 0,
+    clip_min: [3]f32 align(16) = .{ 0, 0, 0 },
+    padding_clip_min: f32 = 0,
+    clip_max: [3]f32 align(16) = .{ 0, 0, 0 },
+    padding_clip_max: f32 = 0,
 
     pub fn directional(colour: [3]f32, intensity: f32, direction: [3]f32) Light {
         return .{
@@ -469,6 +497,8 @@ pub const Lights = extern struct {
     halo: Halo,
     clouds: Clouds,
     high_clouds: HighClouds,
+    box_occlusion: BoxOcclusionParams,
+    occluders: [max_occluders]OccluderBox,
 
     // Write a frame's lights into the block.
     //
@@ -482,6 +512,11 @@ pub const Lights = extern struct {
     pub fn fill(self: *Lights, lights: []const Light) void {
         self.count = .{ @intCast(lights.len), 0, 0, 0 };
         @memcpy(self.lights[0..lights.len], lights);
+    }
+
+    pub fn fillOccluders(self: *Lights, settings: BoxOcclusion) void {
+        self.box_occlusion = .{ .count = @intCast(settings.boxes.len), .radius = settings.radius };
+        @memcpy(self.occluders[0..settings.boxes.len], settings.boxes);
     }
 
     // Write the frame's local shadow settings and layer matrices. Total for the
