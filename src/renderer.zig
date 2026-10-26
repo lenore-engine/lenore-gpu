@@ -85,7 +85,7 @@ pub const scene_extra_set_index = 4;
 // overwritten at run time.
 pub const scene_bindings = materials_module.bindings ++ environment.bindings ++
     lightmap_module.bindings ++ ao.scene_bindings ++ probes.scene_bindings ++ motion_pass.scene_bindings ++
-    probe_light.scene_bindings ++ cloud_map.bindings ++ clouds_pass.scene_bindings ++ cloud_map.high_bindings ++ star_field.bindings ++ moon_bindings;
+    probe_light.scene_bindings ++ cloud_map.bindings ++ clouds_pass.scene_bindings ++ cloud_map.high_bindings ++ star_field.bindings ++ moon_bindings ++ clouds_pass.shadow_bindings;
 
 const SceneSets = descriptors.Sets(&scene_bindings);
 
@@ -1445,6 +1445,7 @@ pub const Renderer = struct {
     pub fn setCloudLayer(self: *Renderer, source: texture_cache.Bound) error{CloudPassOwnsSlot}!void {
         if (self.clouds != null) return error.CloudPassOwnsSlot;
         clouds_pass.writeLayer(self.context, self.scene.set(0), source.view, source.sampler);
+        clouds_pass.writeShadow(self.context, self.scene.set(0), source.view, source.sampler);
     }
 
     // Forget every material this renderer was told about, so a different scene
@@ -2095,6 +2096,11 @@ pub const Renderer = struct {
             self.probe_light.recordClear(command_buffer);
             self.probe_light_cleared = true;
         }
+    }
+
+    pub fn recordCloudShadow(self: *Renderer, command_buffer: vk.CommandBuffer, frame_index: usize, light: ?u32) void {
+        const layer = if (self.clouds) |*pass_| pass_ else return;
+        layer.recordShadow(command_buffer, &self.frame, frame_index, self.scene.set(0), light);
     }
 
     // The cloud layer's march, after the prepass and before the shaded pass:

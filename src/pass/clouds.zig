@@ -44,6 +44,10 @@ const usage: vk.ImageUsageFlags = .{ .color_attachment_bit = true, .sampled_bit 
 // The side of the block one march texel serves.
 pub const block: u32 = 4;
 
+pub const shadow_extent: vk.Extent2D = .{ .width = 512, .height = 512 };
+pub const shadow_format: vk.Format = .r16g16_sfloat;
+pub const ShadowPushConstants = extern struct { light: u32 };
+
 // The march's size: one texel per block, rounding up so a partial block at
 // the right or bottom edge still has one.
 pub fn marchExtent(target: vk.Extent2D) vk.Extent2D {
@@ -119,11 +123,20 @@ pub const scene_bindings = [_]descriptors.Binding{
     .{ .slot = 16, .name = "cloud_layer", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 
+// Apart from `scene_bindings` because the scene set's list runs in slot order
+// and this slot comes after the stars' and the moon's.
+pub const shadow_bindings = [_]descriptors.Binding{
+    .{ .slot = 23, .name = "cloud_shadow", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+};
+
 pub const Shader = struct {
     spirv: []const u32,
     vertex_entry: [*:0]const u8,
     march_entry: [*:0]const u8,
     resolve_entry: [*:0]const u8,
+    shadow_spirv: []const u32,
+    shadow_vertex_entry: [*:0]const u8,
+    shadow_entry: [*:0]const u8,
 };
 
 pub const InitError = image.InitError ||
@@ -144,6 +157,10 @@ pub const CloudPass = struct {
     layout: vk.PipelineLayout,
     march_pipeline: vk.Pipeline,
     resolve_pipeline: vk.Pipeline,
+    shadow_module: vk.ShaderModule,
+    shadow_pipeline: vk.Pipeline,
+    shadow: image.Image,
+    shadow_cleared: bool,
     // Set k reads `histories[k]`.
     sets: Sets,
 
@@ -191,6 +208,20 @@ pub const CloudPass = struct {
         const resolve_pipeline = try pipeline.create(context, config(layout, module, shader.vertex_entry, shader.resolve_entry));
         errdefer context.device.destroyPipeline(resolve_pipeline, null);
 
+        const shadow_module = try pipeline.createModule(context, shader.shadow_spirv);
+        errdefer context.device.destroyShaderModule(shadow_module, null);
+        var shadow_config = config(layout, shadow_module, shader.shadow_vertex_entry, shader.shadow_entry);
+        shadow_config.formats = .{ .colour = shadow_format, .colour_count = 1 };
+        const shadow_pipeline = try pipeline.create(context, shadow_config);
+        errdefer context.device.destroyPipeline(shadow_pipeline, null);
+        var shadow = try image.Image.init(context, memory_allocator, .{
+            .width = shadow_extent.width,
+            .height = shadow_extent.height,
+            .format = shadow_format,
+            .usage = usage,
+        });
+        errdefer shadow.deinit();
+
         var self: CloudPass = .{
             .context = context,
             .memory_allocator = memory_allocator,
@@ -201,6 +232,10 @@ pub const CloudPass = struct {
             .layout = layout,
             .march_pipeline = march_pipeline,
             .resolve_pipeline = resolve_pipeline,
+            .shadow_module = shadow_module,
+            .shadow_pipeline = shadow_pipeline,
+            .shadow = shadow,
+            .shadow_cleared = false,
             .sets = sets,
             .marched = undefined,
             .marched_distance = undefined,
@@ -220,6 +255,9 @@ pub const CloudPass = struct {
     pub fn deinit(self: *CloudPass) void {
         const device = self.context.device;
         self.destroyImages();
+        self.shadow.deinit();
+        device.destroyPipeline(self.shadow_pipeline, null);
+        device.destroyShaderModule(self.shadow_module, null);
         device.destroyPipeline(self.resolve_pipeline, null);
         device.destroyPipeline(self.march_pipeline, null);
         device.destroyPipelineLayout(self.layout, null);
@@ -315,6 +353,48 @@ pub const CloudPass = struct {
     // when no frame is in flight.
     pub fn writeResult(self: *const CloudPass, scene_set: vk.DescriptorSet) void {
         writeLayer(self.context, scene_set, self.layer.view, self.sampler);
+        writeShadow(self.context, scene_set, self.shadow.view, self.sampler);
+    }
+
+    // The fixed map survives target resizes. With no layer, clear once and
+    // leave it sampled; subsequent off frames record no commands.
+    pub fn recordShadow(self: *CloudPass, command_buffer: vk.CommandBuffer, frame_set: *const FrameSet, frame_index: usize, scene_set: vk.DescriptorSet, light: ?u32) void {
+        if (light == null and self.shadow_cleared) return;
+        const device = self.context.device;
+        const opening = ao.colourBarrier(self.shadow.handle, .discard_to_attachment);
+        device.cmdPipelineBarrier2(command_buffer, &.{
+            .image_memory_barrier_count = 1,
+            .p_image_memory_barriers = @ptrCast(&opening),
+        });
+        var colour = attachment(self.shadow.view);
+        if (light == null) {
+            colour.load_op = .clear;
+            colour.clear_value = .{ .color = .{ .float_32 = .{ 1, 0, 0, 0 } } };
+        }
+        device.cmdBeginRendering(command_buffer, &.{
+            .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = shadow_extent },
+            .layer_count = 1,
+            .view_mask = 0,
+            .color_attachment_count = 1,
+            .p_color_attachments = @ptrCast(&colour),
+        });
+        if (light) |index| {
+            frame_set.bind(self.context, command_buffer, self.layout, frame_index);
+            device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, 1, &.{scene_set}, &.{});
+            device.cmdSetViewport(command_buffer, 0, &.{pass.viewport(shadow_extent)});
+            device.cmdSetScissor(command_buffer, 0, &.{pass.scissor(shadow_extent)});
+            device.cmdBindPipeline(command_buffer, .graphics, self.shadow_pipeline);
+            var push: ShadowPushConstants = .{ .light = index };
+            device.cmdPushConstants(command_buffer, self.layout, push_constant_range.stage_flags, 0, @sizeOf(ShadowPushConstants), @ptrCast(&push));
+            device.cmdDraw(command_buffer, ao.vertex_count, 1, 0, 0);
+        }
+        device.cmdEndRendering(command_buffer);
+        const closing = ao.colourBarrier(self.shadow.handle, .attachment_to_sampled);
+        device.cmdPipelineBarrier2(command_buffer, &.{
+            .image_memory_barrier_count = 1,
+            .p_image_memory_barriers = @ptrCast(&closing),
+        });
+        self.shadow_cleared = light == null;
     }
 
     fn pushFor(self: *const CloudPass, frame: Frame) PushConstants {
@@ -483,13 +563,21 @@ pub const CloudPass = struct {
 // layer: the pass's result, or on a renderer without the pass a texture of
 // (0, 0, 0, 1). When no frame is in flight.
 pub fn writeLayer(context: *const Context, scene_set: vk.DescriptorSet, view: vk.ImageView, sampler: vk.Sampler) void {
+    writeSceneImage(context, scene_set, view, sampler, scene_bindings[0]);
+}
+
+pub fn writeShadow(context: *const Context, scene_set: vk.DescriptorSet, view: vk.ImageView, sampler: vk.Sampler) void {
+    writeSceneImage(context, scene_set, view, sampler, shadow_bindings[0]);
+}
+
+fn writeSceneImage(context: *const Context, scene_set: vk.DescriptorSet, view: vk.ImageView, sampler: vk.Sampler, binding: descriptors.Binding) void {
     const info = vk.DescriptorImageInfo{ .sampler = sampler, .image_view = view, .image_layout = pass.sampled_layout };
     const writes = [_]vk.WriteDescriptorSet{.{
         .dst_set = scene_set,
-        .dst_binding = scene_bindings[0].slot,
+        .dst_binding = binding.slot,
         .dst_array_element = 0,
         .descriptor_count = 1,
-        .descriptor_type = scene_bindings[0].kind,
+        .descriptor_type = binding.kind,
         .p_image_info = @ptrCast(&info),
         .p_buffer_info = &no_buffers,
         .p_texel_buffer_view = &no_texel_buffers,

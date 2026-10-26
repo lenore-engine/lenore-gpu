@@ -153,3 +153,17 @@ test "recorded work cannot be promoted before its frame completes" {
     try testing.expect(!field.shown_alone);
     try testing.expectError(error.NotPrepared, field.promote());
 }
+
+test "abandon discards preparation without rotating the settled keys" {
+    inline for (.{ .recording, .submitted, .ready, .idle }) |state| {
+        var field: gpu.ProbeField = undefined;
+        field.roles = .{};
+        const before = field.roles;
+        field.preparation = state;
+        field.abandon();
+        field.complete();
+        try testing.expectEqual(.idle, field.preparation);
+        try testing.expectEqual(before, field.roles);
+        try testing.expectError(error.NotPrepared, field.promote());
+    }
+}

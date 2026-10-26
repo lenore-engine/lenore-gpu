@@ -771,6 +771,11 @@ pub const ProbeField = struct {
         if (self.preparation == .submitted) self.preparation = .ready;
     }
 
+    // The caller has waited for every frame reading preparation_lights.
+    pub fn abandon(self: *ProbeField) void {
+        self.preparation = .idle;
+    }
+
     pub fn prepared(self: *const ProbeField) bool {
         return self.preparation == .ready;
     }

@@ -42,6 +42,7 @@ pub const Pass = enum {
     // at every pixel, both before the shaded pass.
     clouds,
     cloud_resolve,
+    cloud_shadow,
     main,
     after_main,
     // The temporal resolve, when the renderer has one.

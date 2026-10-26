@@ -189,6 +189,7 @@ test "the device-facing surface is compiled" {
     _ = &gpu.ProbeField.inspectRays;
     _ = &gpu.ProbeField.inspectCoefficients;
     _ = &gpu.ProbeField.prepare;
+    _ = &gpu.ProbeField.abandon;
     _ = &gpu.ProbeField.recordPreparation;
     _ = &gpu.ProbeField.recordShown;
     _ = &gpu.ProbeField.shBuffer;
@@ -217,6 +218,8 @@ test "the device-facing surface is compiled" {
     _ = &gpu.CloudPass.CloudPass.deinit;
     _ = &gpu.CloudPass.CloudPass.recreate;
     _ = &gpu.CloudPass.CloudPass.recordMarch;
+    _ = &gpu.CloudPass.CloudPass.recordShadow;
+    _ = &gpu.CloudPass.writeShadow;
     _ = &gpu.CloudPass.CloudPass.recordResolve;
     _ = &gpu.CloudPass.CloudPass.recordClear;
     _ = &gpu.CloudPass.CloudPass.writeResult;
@@ -290,6 +293,7 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.recordOcclusionEstimate;
     _ = &gpu.Renderer.recordOcclusionBlur;
     _ = &gpu.Renderer.recordCloudMarch;
+    _ = &gpu.Renderer.recordCloudShadow;
     _ = &gpu.Renderer.recordCloudResolve;
     _ = &gpu.Renderer.setCloudLayer;
     _ = &gpu.Renderer.recordTemporal;
