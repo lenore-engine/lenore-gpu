@@ -88,6 +88,54 @@ pub fn Upload(comptime IndexType: type) type {
     };
 }
 
+// What a mesh the host writes in place is made with: room for this many vertices
+// in its base stream and in each optional one it asks for, and for this many
+// indices.
+//
+// It has no skin stream. A skin vertex's joint indices address the joint array,
+// which the scene shader reads with no bound of its own, so one the host had not
+// written, or had written wrong, would read outside a buffer; and a posed mesh
+// leaves any box that could be stated for it.
+pub const HostWritten = struct {
+    vertex_capacity: u32,
+    index_capacity: u32,
+    colour: bool = false,
+    uv1: bool = false,
+    // The box every vertex the host writes stays inside. A mesh made from
+    // vertices has its bounds computed from them; this one has none yet when it
+    // is made, so its box can only be stated, and keeping to it is the caller's.
+    bounds: res.Aabb,
+};
+
+const HostWrittenRequestError = error{ EmptyMesh, InvalidBounds };
+
+pub const HostWrittenError = HostWrittenRequestError || buffer_module.InitError;
+
+// Everything a host-written mesh's request can get wrong, checked before any
+// buffer exists, and the bounds the mesh is given. Split from the creation for
+// the reason vertexUsage is: a device stands between the creation and a test.
+//
+// Both capacities are at least one: a range draws only from an index buffer, and
+// an index the host has not written addresses vertex zero, which has to exist.
+pub fn validateHostWritten(request: HostWritten) HostWrittenRequestError!res.Bounds {
+    if (request.vertex_capacity == 0 or request.index_capacity == 0) return error.EmptyMesh;
+
+    const box = request.bounds;
+    if (@reduce(.Or, box.min > box.max)) return error.InvalidBounds;
+    // Circumscribed, with the radius measured from the centre as stored rather
+    // than from the exact midpoint, as Bounds.compute measures from its centre:
+    // the rounding of the centre is then inside the radius, and what is left is
+    // rounding at the radius's own scale.
+    const centre = box.min + (box.max - box.min) * @as(res.Vec3, @splat(0.5));
+    const reach = @max(box.max - centre, centre - box.min);
+    const radius = @sqrt(@reduce(.Add, reach * reach));
+    // Not finite when a corner is not, when the span overflows, or when a reach
+    // squared does, from about 1.8e19 on an axis. The last refuses some boxes
+    // whose sphere would fit in an f32, far beyond any world this draws.
+    if (!std.math.isFinite(radius)) return error.InvalidBounds;
+    return .{ .box = box, .sphere = .{ .centre = centre, .radius = radius } };
+}
+
 pub const Mesh = struct {
     vertex_buffer: Buffer,
     // Present exactly when the corresponding stream flag is set.
@@ -278,6 +326,90 @@ pub const Mesh = struct {
         };
     }
 
+    // A mesh whose buffers the host fills after it exists, in place and in any
+    // order, and which is drawn by ranges (`RecordBatch.ranges`) over what the
+    // host has written.
+    //
+    // Every stream is in the upload class, which is host-visible and coherent and
+    // prefers device-local memory, and its memory stays mapped for the mesh's
+    // life, so a range is written with `Buffer.uploadAt` and nothing is staged,
+    // copied or waited on. Disjoint ranges may be written from several threads at
+    // once, since uploadAt changes nothing but the mapped bytes. A range is
+    // written only while no submitted work may read it, which is the caller's to
+    // keep, as it is for any uploadAt.
+    //
+    // The counts are the capacities, set from the buffers created here, and they
+    // are what planRecording checks every range against. The index buffer is
+    // zeroed, as the one stream whose values address the others: an index the
+    // host has not written reads vertex zero, and the ones it writes are its to
+    // keep inside their range's vertices as for any range, so even a draw of the
+    // whole mesh reads nothing outside its buffers. The vertex streams are left
+    // unwritten. Nothing in them addresses memory, so a draw over them before
+    // the host writes them is a wrong picture rather than a read outside a
+    // buffer.
+    pub fn initHostWritten(
+        comptime IndexType: type,
+        context: *const Context,
+        memory_allocator: *memory.MemoryAllocator,
+        request: HostWritten,
+    ) HostWrittenError!Mesh {
+        comptime assertIndexType(IndexType);
+        const bounds = try validateHostWritten(request);
+        const vertex_count = request.vertex_capacity;
+
+        // Nothing here is submitted, so a failure releases whatever exists.
+        var built: Built = .{};
+        errdefer built.release();
+
+        built.vertex = try hostBuffer(
+            context,
+            memory_allocator,
+            vertex_module.GpuVertex,
+            vertex_count,
+            vertexUsage(0),
+        );
+        if (request.colour) built.colour = try hostBuffer(
+            context,
+            memory_allocator,
+            vertex_module.GpuColourVertex,
+            vertex_count,
+            .{ .vertex_buffer_bit = true },
+        );
+        if (request.uv1) built.uv1 = try hostBuffer(
+            context,
+            memory_allocator,
+            vertex_module.GpuUv1Vertex,
+            vertex_count,
+            .{ .vertex_buffer_bit = true },
+        );
+        built.index = try hostBuffer(
+            context,
+            memory_allocator,
+            IndexType,
+            request.index_capacity,
+            .{ .index_buffer_bit = true },
+        );
+        // Never null: the allocator maps every block of the upload class when it
+        // creates one and refuses a mapping that comes back null.
+        const index_bytes = built.index.?.allocation.mappedBytes().?;
+        @memset(index_bytes[0..@intCast(built.index.?.size)], 0);
+
+        return .{
+            .vertex_buffer = built.vertex.?,
+            .skin_buffer = null,
+            .colour_buffer = built.colour,
+            .uv1_buffer = built.uv1,
+            .morph_buffer = null,
+            .index_buffer = built.index,
+            .vertex_count = vertex_count,
+            .index_count = request.index_capacity,
+            .index_type = comptime if (IndexType == u16) .uint16 else .uint32,
+            .streams = .{ .colour = request.colour, .uv1 = request.uv1 },
+            .morph_target_count = 0,
+            .bounds = bounds,
+        };
+    }
+
     // Vulkan specification, vkDestroyBuffer: submitted work reading this mesh
     // must have completed.
     pub fn deinit(self: *Mesh) void {
@@ -364,6 +496,12 @@ const Built = struct {
             );
             return;
         }
+        self.release();
+    }
+
+    // Destroys every buffer, which is right only when nothing that names one can
+    // still be pending.
+    fn release(self: *Built) void {
         inline for (@typeInfo(Built).@"struct".field_names) |field_name| {
             if (@field(self, field_name)) |*owned| owned.deinit();
         }
@@ -385,6 +523,24 @@ fn deviceBuffer(
         @as(vk.DeviceSize, count) * @sizeOf(T),
         usage.merge(.{ .transfer_dst_bit = true }),
         .device,
+    );
+}
+
+// One stream of a host-written mesh. Nothing copies into it, so it carries no
+// transfer usage.
+fn hostBuffer(
+    context: *const Context,
+    memory_allocator: *memory.MemoryAllocator,
+    comptime T: type,
+    count: u32,
+    usage: vk.BufferUsageFlags,
+) buffer_module.InitError!Buffer {
+    return Buffer.init(
+        context,
+        memory_allocator,
+        @as(vk.DeviceSize, count) * @sizeOf(T),
+        usage,
+        .upload,
     );
 }
 

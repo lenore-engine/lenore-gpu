@@ -262,6 +262,7 @@ test "the device-facing surface is compiled" {
 
     // The generic entry points, through the callers below. See why there.
     _ = &reachMeshInit;
+    _ = &reachHostWrittenMesh;
     _ = &reachAddMesh;
     _ = &reachAddTexture;
 
@@ -365,6 +366,14 @@ fn reachMeshInit(
     upload: gpu.MeshUpload(u32),
 ) !gpu.Mesh {
     return gpu.Mesh.init(u32, context, memory_allocator, transfer, upload);
+}
+
+fn reachHostWrittenMesh(
+    context: *const gpu.Context,
+    memory_allocator: *gpu.MemoryAllocator,
+    request: gpu.MeshHostWritten,
+) !gpu.Mesh {
+    return gpu.Mesh.initHostWritten(u16, context, memory_allocator, request);
 }
 
 fn reachAddMesh(batch: *gpu.UploadBatch, upload: gpu.MeshUpload(u32)) !gpu.MeshHandle {

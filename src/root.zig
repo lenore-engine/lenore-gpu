@@ -109,6 +109,9 @@ pub const MeshUpload = mesh.Upload;
 pub const MorphUpload = mesh.MorphUpload;
 pub const MeshVertexSource = mesh.VertexSource;
 pub const meshVertexUsage = mesh.vertexUsage;
+pub const MeshHostWritten = mesh.HostWritten;
+pub const MeshHostWrittenError = mesh.HostWrittenError;
+pub const validateHostWrittenMesh = mesh.validateHostWritten;
 
 pub const MorphPass = morph.MorphPass;
 pub const MorphCapacity = morph.Capacity;
