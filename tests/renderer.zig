@@ -109,8 +109,9 @@ test "the layer order is checked against the material, not the batch's position"
 }
 
 // Never dereferenced. `planRecording` reads a batch's material index, cull mode
-// and instance range and nothing else, so the pointer only has to address real
-// storage; a mesh is a device object and there is none here.
+// and instance range, and its mesh only when it names ranges, which these do
+// not, so the pointer only has to address real storage; a mesh is a device
+// object and there is none here.
 var unread_mesh: gpu.Mesh = undefined;
 
 fn batch(material_index: u32) gpu.RecordBatch {
@@ -677,6 +678,96 @@ test "a visible count past the list is refused" {
         .frame_index = 0,
         .batches = &drawn,
         .visible = drawn.len + 1,
+        .background = .clear,
+        .bloom = null,
+        .post = .{},
+    }));
+}
+
+test "a range is checked against the mesh's indices and vertices" {
+    // Thirty indices over twelve vertices. Two ranges that tile both exactly,
+    // and an empty one at the very end, which draws nothing and reads nothing.
+    try gpu.validateDrawRanges(30, 12, &.{
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
+        .{ .first_index = 6, .index_count = 24, .vertex_offset = 4, .vertex_count = 8 },
+        .{ .first_index = 30, .index_count = 0, .vertex_offset = 12, .vertex_count = 0 },
+    });
+    try gpu.validateDrawRanges(0, 0, &.{});
+
+    const past = [_]gpu.DrawRange{
+        // One index past the end.
+        .{ .first_index = 25, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
+        // One vertex past the end.
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = 9, .vertex_count = 4 },
+        // Before the first vertex.
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = -1, .vertex_count = 4 },
+        // Sums that wrap in 32 bits. Written as subtractions, they cannot.
+        .{ .first_index = std.math.maxInt(u32), .index_count = 2, .vertex_offset = 0, .vertex_count = 4 },
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = 4, .vertex_count = std.math.maxInt(u32) },
+        // Starting past the last vertex, where the subtraction above would
+        // wrap if the start were not tested first.
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = 13, .vertex_count = 4 },
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = std.math.maxInt(i32), .vertex_count = 4 },
+        // Indices drawn over a span of no vertices, starting at the end: every
+        // fetch would be past it, whatever the indices hold.
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = 12, .vertex_count = 0 },
+    };
+    for (past) |range|
+        try testing.expectError(error.DrawRangeOutOfMesh, gpu.validateDrawRanges(30, 12, &.{range}));
+
+    // A mesh drawn without indices has nothing for a range to be a window of,
+    // whatever the range says.
+    try testing.expectError(error.DrawRangeWithoutIndices, gpu.validateDrawRanges(0, 12, &.{
+        .{ .first_index = 0, .index_count = 0, .vertex_offset = 0, .vertex_count = 0 },
+    }));
+}
+
+// Read for its two counts and nothing else.
+var ranged_mesh: gpu.Mesh = undefined;
+
+test "a plan checks the ranges of every batch, the bake's included" {
+    ranged_mesh.index_count = 30;
+    ranged_mesh.vertex_count = 12;
+    const inside = [_]gpu.DrawRange{
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
+        .{ .first_index = 6, .index_count = 24, .vertex_offset = 4, .vertex_count = 8 },
+    };
+    const outside = [_]gpu.DrawRange{
+        .{ .first_index = 0, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
+        .{ .first_index = 27, .index_count = 6, .vertex_offset = 4, .vertex_count = 8 },
+    };
+
+    var drawn = [_]gpu.RecordBatch{ batch(0), batch(0) };
+    drawn[0].mesh = &ranged_mesh;
+    drawn[0].ranges = &inside;
+    const planned = try gpu.planRecording(ready, .{
+        .frame_index = 0,
+        .batches = &drawn,
+        .visible = 1,
+        .background = .clear,
+        .bloom = null,
+        .post = .{},
+    });
+    try testing.expectEqual(@as(usize, 2), planned.batches[0].ranges.len);
+
+    // The second range reaches past the indices. Refused in view, and refused
+    // behind the boundary too: the bake draws every batch, ranges and all.
+    drawn[0].ranges = &outside;
+    try testing.expectError(error.DrawRangeOutOfMesh, gpu.planRecording(ready, .{
+        .frame_index = 0,
+        .batches = &drawn,
+        .visible = 1,
+        .background = .clear,
+        .bloom = null,
+        .post = .{},
+    }));
+    drawn[0].ranges = &.{};
+    drawn[1].mesh = &ranged_mesh;
+    drawn[1].ranges = &outside;
+    try testing.expectError(error.DrawRangeOutOfMesh, gpu.planRecording(ready, .{
+        .frame_index = 0,
+        .batches = &drawn,
+        .visible = 1,
         .background = .clear,
         .bloom = null,
         .post = .{},

@@ -192,7 +192,21 @@ pub const CasterRuns = struct {
 pub const MaterialError = error{MaterialIndexOutOfRange};
 pub const FrameError = error{FrameIndexOutOfRange};
 pub const UpdateError = frame_set.UpdateError || FrameError;
-pub const RecordError = MaterialError || FrameError || post.SettingsError ||
+// Its own set because a producer checks its ranges when it sets them, long
+// before a frame is planned, and should not have to answer every way a plan
+// can fail.
+pub const DrawRangeError = error{
+    // A batch names ranges of a mesh with no index buffer. A range is a window
+    // of the indices, so there is nothing for it to address.
+    DrawRangeWithoutIndices,
+    // A range reaches past the mesh's index or vertex count, starts before its
+    // vertices, or draws indices while addressing no vertex at all. Nothing
+    // checks a range when it is drawn. The check reads the mesh's two counts
+    // rather than its buffers' sizes; both of a mesh's constructors set those
+    // counts to what they created.
+    DrawRangeOutOfMesh,
+};
+pub const RecordError = MaterialError || FrameError || DrawRangeError || post.SettingsError ||
     bloom.SettingsError || error{
     MaterialNotConfigured,
     // The scene set has no material buffer behind it. A precondition of the
@@ -261,6 +275,29 @@ pub fn validateRecordBatch(
     const count: usize = instance_count;
     if (first > live_instances or count > live_instances - first)
         return error.InstanceRangeOutOfBounds;
+}
+
+// Checks the ranges a batch draws against the counts of the mesh they are
+// ranges of. Which vertices the indices inside a range address is the
+// producer's to keep within the range's `vertex_count`, as a whole mesh's
+// indices are checked once by `Mesh.init` and never when drawn.
+pub fn validateDrawRanges(
+    index_count: u32,
+    vertex_count: u32,
+    ranges: []const DrawRange,
+) DrawRangeError!void {
+    if (ranges.len > 0 and index_count == 0) return error.DrawRangeWithoutIndices;
+    for (ranges) |range| {
+        if (range.first_index > index_count or range.index_count > index_count - range.first_index)
+            return error.DrawRangeOutOfMesh;
+        if (range.vertex_offset < 0) return error.DrawRangeOutOfMesh;
+        const offset: u32 = @intCast(range.vertex_offset);
+        if (offset > vertex_count or range.vertex_count > vertex_count - offset)
+            return error.DrawRangeOutOfMesh;
+        // Every index is added to the offset, so a range that draws anything
+        // reads some vertex from the offset on, and a span of none holds none.
+        if (range.index_count > 0 and range.vertex_count == 0) return error.DrawRangeOutOfMesh;
+    }
 }
 
 // Where in a batch list the background is recorded: before the batch at this
@@ -405,6 +442,10 @@ pub fn planRecording(state: RecordState, request: RecordRequest) RecordError!Rec
                 // is not a plan that cannot be drawn there.
                 in_view and first_blended != null,
             );
+            // The one check that reads the mesh, and only for a batch that
+            // names ranges of it.
+            if (batch.ranges.len > 0)
+                try validateDrawRanges(batch.mesh.index_count, batch.mesh.vertex_count, batch.ranges);
             // Validated above, so the record is present and the index is in
             // range.
             if (in_view and first_blended == null and
@@ -660,6 +701,20 @@ pub const TemporalImages = struct {
     resolved: TemporalImage,
 };
 
+// A window of a mesh's index buffer drawn on its own: `index_count` indices
+// from `first_index`, each added to `vertex_offset` before its vertex is
+// fetched, which is what `vkCmdDrawIndexed` takes the three for.
+pub const DrawRange = struct {
+    first_index: u32,
+    index_count: u32,
+    // Signed because the draw takes it signed. A range that would start before
+    // the mesh's vertices is refused rather than given a meaning.
+    vertex_offset: i32,
+    // How many vertices from `vertex_offset` the range's indices address. Read
+    // by the check against the mesh and never by the draw.
+    vertex_count: u32,
+};
+
 // The Vulkan-facing form the umbrella translates a scene batch into. Keeping
 // this distinct from the scene plan is deliberate: the GPU module owns resource
 // pointers and Vulkan cull state, while the scene module owns ordering policy.
@@ -679,6 +734,12 @@ pub const RecordBatch = struct {
     // is the mesh's own buffer. Every other stream still comes from the mesh:
     // the substitute has the same layout, so the pipeline is unchanged.
     vertex_source: ?mesh_module.VertexSource = null,
+    // Parts of the mesh to draw instead of the whole of it, each a draw of its
+    // own with this batch's instances. Empty is the whole mesh. This is how
+    // many draws share one mesh's buffers: the recorders rebind only when the
+    // mesh or the vertex source changes, so the buffers stay bound across all
+    // of a batch's ranges and across consecutive batches of the same mesh.
+    ranges: []const DrawRange = &.{},
 };
 
 // What a batch actually fetches binding zero from, which is what the recorder
@@ -1846,13 +1907,7 @@ pub const Renderer = struct {
                 last_source = source;
             }
 
-            drawInstanced(
-                self.context,
-                command_buffer,
-                batch.mesh,
-                batch.instance_count,
-                batch.first_instance,
-            );
+            drawBatch(self.context, command_buffer, batch);
         }
     }
 
@@ -2073,13 +2128,7 @@ pub const Renderer = struct {
                 last_source = source;
             }
 
-            drawInstanced(
-                self.context,
-                command_buffer,
-                batch.mesh,
-                batch.instance_count,
-                batch.first_instance,
-            );
+            drawBatch(self.context, command_buffer, batch);
         }
     }
 
@@ -2289,13 +2338,7 @@ pub const Renderer = struct {
                     last_source = source;
                 }
 
-                drawInstanced(
-                    self.context,
-                    command_buffer,
-                    batch.mesh,
-                    batch.instance_count,
-                    batch.first_instance,
-                );
+                drawBatch(self.context, command_buffer, batch);
             }
         }
 
@@ -2512,6 +2555,21 @@ fn postConfig(
             .fragment = .{ .module = module, .entry_point = fragment_entry },
         },
     };
+}
+
+// Every draw a batch makes: the whole mesh, or each of its ranges in order.
+// The ranges were checked against the mesh when the frame was planned.
+fn drawBatch(context: *const Context, command_buffer: vk.CommandBuffer, batch: RecordBatch) void {
+    if (batch.ranges.len == 0)
+        return drawInstanced(context, command_buffer, batch.mesh, batch.instance_count, batch.first_instance);
+    for (batch.ranges) |range| context.device.cmdDrawIndexed(
+        command_buffer,
+        range.index_count,
+        batch.instance_count,
+        range.first_index,
+        range.vertex_offset,
+        batch.first_instance,
+    );
 }
 
 // `Mesh.draw` submits a single instance. Instancing is the renderer's, because
