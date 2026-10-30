@@ -461,9 +461,10 @@ pub fn sceneVariantFor(streams: res.VertexStreams) SceneVariant {
 
 // The shaded scene pipelines, one per vertex variant and blend mode. Both axes
 // change what a draw does: the variant picks the vertex entry point and its
-// input, and the mode decides whether the draw blends. Solid pipelines use the
-// pretested depth state; `modeFor` still returns `solid` as the material's draw
-// class, and `scenePipelineMode` performs that one substitution at creation.
+// input, and the mode selects blending and fragment specialization. Solid
+// pipelines use the pretested depth state; `modeFor` still returns `solid` as
+// the material's draw class, and `scenePipelineMode` performs that one
+// substitution at creation.
 //
 // Sixteen: eight vertex variants against two blend modes. The key is not
 // `streams.index()`, which would account for streams no shader path reads.
@@ -539,8 +540,8 @@ pub fn depthPipelineIndex(variant: SceneVariant, masked: bool) usize {
 // Two fragment entry points, and the axis is the colour stream alone. A
 // fragment stage's input has to be the vertex stage's output, so a variant
 // carrying COLOR_0 cannot be shaded by an entry point that does not declare it.
-// The blend mode is not an axis here: it is a pipeline state rather than a
-// shading difference.
+// The blend mode selects a specialization of the same fragment entry point,
+// so it does not add another entry to the table.
 // The fragment half an application may replace while retaining the renderer's
 // vertex transforms, depth prepass and descriptor contract. Restricting the
 // replacement to these two entries keeps clip-space depth invariant and leaves
@@ -549,6 +550,29 @@ pub const SceneShading = struct {
     spirv: []const u32,
     fragment_entry: [*:0]const u8,
     colour_fragment_entry: [*:0]const u8,
+
+    const blended: vk.Bool32 = .true;
+    const blended_entry = [_]vk.SpecializationMapEntry{.{
+        .constant_id = 0,
+        .offset = 0,
+        .size = @sizeOf(vk.Bool32),
+    }};
+    const blended_specialization: vk.SpecializationInfo = .{
+        .map_entry_count = blended_entry.len,
+        .p_map_entries = &blended_entry,
+        .data_size = @sizeOf(vk.Bool32),
+        .p_data = &blended,
+    };
+
+    // Static storage keeps the payload alive through pipeline creation. Solid
+    // uses the shader's false default so its probe lookup can be eliminated.
+    // Vulkan specification, Specialization Constants, VkSpecializationMapEntry:
+    // an ID unused by the shader has no effect, so application shading need not
+    // declare this constant.
+    pub fn specializationFor(mode: pipeline.Mode) ?*const vk.SpecializationInfo {
+        std.debug.assert(@backingInt(mode) < scene_modes.len);
+        return if (mode == .blended) &blended_specialization else null;
+    }
 };
 
 pub const SceneShader = struct {
@@ -1075,9 +1099,9 @@ pub const Renderer = struct {
         });
         errdefer context.device.destroyPipelineLayout(post_layout, null);
 
-        // One module, one layout and one set behind all eight: they differ in
-        // the vertex input and entry point the variant selects, and in the depth
-        // and blend state the mode selects. That is what keeps both axes a
+        // One layout and one set behind all variants: they differ in the vertex
+        // input and entry point, and in the depth, blend state and fragment
+        // specialization the mode selects. That is what keeps both axes a
         // pipeline difference rather than a second descriptor layout.
         var scene_pipelines: [scene_pipeline_count]vk.Pipeline = undefined;
         var created: usize = 0;
@@ -1116,6 +1140,7 @@ pub const Renderer = struct {
                                         scene_shading.colour_fragment_entry
                                     else
                                         scene_shading.fragment_entry,
+                                    .specialization = SceneShading.specializationFor(mode),
                                 },
                             },
                         });

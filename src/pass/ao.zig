@@ -607,14 +607,14 @@ const level_range_template = vk.ImageSubresourceRange{
     .layer_count = 1,
 };
 
-// The prepass's depth writes made visible to the distance draw's sampling, in
-// the read-only layout.
+// The prepass's depth writes made visible to sampling and read-only depth
+// tests, including the attachment load, in the read-only layout.
 pub fn depthToRead(handle: vk.Image) vk.ImageMemoryBarrier2 {
     return .{
         .src_stage_mask = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
         .src_access_mask = .{ .depth_stencil_attachment_write_bit = true },
-        .dst_stage_mask = .{ .fragment_shader_bit = true },
-        .dst_access_mask = .{ .shader_sampled_read_bit = true },
+        .dst_stage_mask = .{ .fragment_shader_bit = true, .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
+        .dst_access_mask = .{ .shader_sampled_read_bit = true, .depth_stencil_attachment_read_bit = true },
         .old_layout = .depth_attachment_optimal,
         .new_layout = depth_read_layout,
         .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
@@ -625,11 +625,11 @@ pub fn depthToRead(handle: vk.Image) vk.ImageMemoryBarrier2 {
 }
 
 // Back to the attachment the shaded pass loads and may add to, after the
-// sampling: a write-after-read, and the layout change the load needs.
+// sampling and depth tests: a write-after-read and the layout change the load needs.
 pub fn depthToAttachment(handle: vk.Image) vk.ImageMemoryBarrier2 {
     return .{
-        .src_stage_mask = .{ .fragment_shader_bit = true },
-        .src_access_mask = .{ .shader_sampled_read_bit = true },
+        .src_stage_mask = .{ .fragment_shader_bit = true, .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
+        .src_access_mask = .{ .shader_sampled_read_bit = true, .depth_stencil_attachment_read_bit = true },
         .dst_stage_mask = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
         .dst_access_mask = .{
             .depth_stencil_attachment_read_bit = true,

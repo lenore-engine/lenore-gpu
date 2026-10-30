@@ -106,6 +106,8 @@ pub const Formats = struct {
 pub const Stage = struct {
     module: vk.ShaderModule,
     entry_point: [*:0]const u8,
+    // Creation borrows this and its map entries and data until the call returns.
+    specialization: ?*const vk.SpecializationInfo = null,
 };
 
 pub const Stages = struct {
@@ -454,6 +456,7 @@ pub fn create(context: *const Context, config: Config) CreateError!vk.Pipeline {
         .stage = .{ .vertex_bit = true },
         .module = config.stages.vertex.module,
         .p_name = config.stages.vertex.entry_point,
+        .p_specialization_info = config.stages.vertex.specialization,
     };
     var stage_count: u32 = 1;
     if (config.stages.fragment) |fragment| {
@@ -461,6 +464,7 @@ pub fn create(context: *const Context, config: Config) CreateError!vk.Pipeline {
             .stage = .{ .fragment_bit = true },
             .module = fragment.module,
             .p_name = fragment.entry_point,
+            .p_specialization_info = fragment.specialization,
         };
         stage_count = 2;
     }
@@ -578,6 +582,7 @@ pub fn createCompute(context: *const Context, config: ComputeConfig) CreateError
             .stage = .{ .compute_bit = true },
             .module = config.stage.module,
             .p_name = config.stage.entry_point,
+            .p_specialization_info = config.stage.specialization,
         },
         .layout = config.layout,
         .base_pipeline_handle = .null_handle,

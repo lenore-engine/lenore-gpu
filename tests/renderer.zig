@@ -471,6 +471,21 @@ test "the shaded solid pipeline tests the depth prepass instead of rewriting it"
     try testing.expectEqual(gpu.PipelineMode.blended, gpu.scenePipelineMode(.blended));
 }
 
+test "only blended scene shading specializes the probe lookup" {
+    try testing.expect(gpu.SceneShading.specializationFor(.solid) == null);
+    const specialization = gpu.SceneShading.specializationFor(.blended) orelse
+        return error.MissingSpecialization;
+    try testing.expectEqual(@as(u32, 1), specialization.map_entry_count);
+    const entry = specialization.p_map_entries.?[0];
+    try testing.expectEqual(@as(u32, 0), entry.constant_id);
+    try testing.expectEqual(@as(u32, 0), entry.offset);
+    try testing.expectEqual(@as(usize, 4), entry.size);
+    try testing.expectEqual(@sizeOf(gpu.vk.Bool32), entry.size);
+    try testing.expectEqual(entry.size, specialization.data_size);
+    const value: *const gpu.vk.Bool32 = @ptrCast(@alignCast(specialization.p_data.?));
+    try testing.expectEqual(gpu.vk.Bool32.true, value.*);
+}
+
 test "every vertex and mask variant lands on its own depth pipeline" {
     var filled: [gpu.depth_pipeline_count]bool = @splat(false);
     for (0..8) |bits| {

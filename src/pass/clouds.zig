@@ -3,6 +3,7 @@ const vk = @import("vulkan");
 
 const Context = @import("../device/context.zig").Context;
 const ao = @import("ao.zig");
+const attachments = @import("attachment.zig");
 const descriptors = @import("../binding/descriptors.zig");
 const FrameSet = @import("../binding/frame_set.zig").FrameSet;
 const image = @import("../object/image.zig");
@@ -139,7 +140,7 @@ pub const Shader = struct {
     shadow_entry: [*:0]const u8,
 };
 
-pub const InitError = image.InitError ||
+pub const InitError = attachments.FormatError || image.InitError ||
     descriptors.InitError ||
     pipeline.CreateError ||
     vk.DeviceWrapper.CreateSamplerError;
@@ -205,7 +206,10 @@ pub const CloudPass = struct {
 
         const march_pipeline = try pipeline.create(context, config(layout, module, shader.vertex_entry, shader.march_entry));
         errdefer context.device.destroyPipeline(march_pipeline, null);
-        const resolve_pipeline = try pipeline.create(context, config(layout, module, shader.vertex_entry, shader.resolve_entry));
+        var resolve_config = config(layout, module, shader.vertex_entry, shader.resolve_entry);
+        resolve_config.mode = .background;
+        resolve_config.formats.depth = try attachments.depthFormat(context);
+        const resolve_pipeline = try pipeline.create(context, resolve_config);
         errdefer context.device.destroyPipeline(resolve_pipeline, null);
 
         const shadow_module = try pipeline.createModule(context, shader.shadow_spirv);
@@ -437,7 +441,8 @@ pub const CloudPass = struct {
         self.draw(
             command_buffer,
             self.march_pipeline,
-            .{ self.marched.view, self.marched_distance.view },
+            .{ attachment(self.marched.view), attachment(self.marched_distance.view) },
+            null,
             marchExtent(self.target),
             self.pushFor(frame),
         );
@@ -476,10 +481,28 @@ pub const CloudPass = struct {
             .p_image_memory_barriers = &opening,
         });
         device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, own_set_index, &.{self.sets.set(self.read)}, &.{});
+        var history = attachment(self.histories[write].view);
+        // Sky pixels overwrite the marker; hidden ones keep it so the next
+        // resolve can tell which pixels were sky.
+        history.load_op = .clear;
+        history.clear_value = .{ .color = .{ .float_32 = .{ 0, 0, 0, -1024 } } };
+        // Reject non-sky pixels before shading: no depth fetch or colour writes.
+        // The background loads the layer only at sky pixels, all written here.
+        const depth_attachment: vk.RenderingAttachmentInfo = .{
+            .image_view = self.depth_view,
+            .image_layout = ao.depth_read_layout,
+            .resolve_mode = .{},
+            .resolve_image_layout = .undefined,
+            .load_op = .load,
+            // Core Vulkan 1.3: preserve read-only depth without a store access.
+            .store_op = .none,
+            .clear_value = undefined,
+        };
         self.draw(
             command_buffer,
             self.resolve_pipeline,
-            .{ self.layer.view, self.histories[write].view },
+            .{ attachment(self.layer.view), history },
+            &depth_attachment,
             self.target,
             self.pushFor(frame),
         );
@@ -529,18 +552,19 @@ pub const CloudPass = struct {
         self: *const CloudPass,
         command_buffer: vk.CommandBuffer,
         selected: vk.Pipeline,
-        targets: [2]vk.ImageView,
+        colours: [2]vk.RenderingAttachmentInfo,
+        depth: ?*const vk.RenderingAttachmentInfo,
         area: vk.Extent2D,
         push: PushConstants,
     ) void {
         const device = self.context.device;
-        const colours = [_]vk.RenderingAttachmentInfo{ attachment(targets[0]), attachment(targets[1]) };
         device.cmdBeginRendering(command_buffer, &.{
             .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = area },
             .layer_count = 1,
             .view_mask = 0,
             .color_attachment_count = colours.len,
             .p_color_attachments = &colours,
+            .p_depth_attachment = depth,
         });
         device.cmdSetViewport(command_buffer, 0, &.{pass.viewport(area)});
         device.cmdSetScissor(command_buffer, 0, &.{pass.scissor(area)});
@@ -605,7 +629,7 @@ fn attachment(view: vk.ImageView) vk.RenderingAttachmentInfo {
         .image_layout = .color_attachment_optimal,
         .resolve_mode = .{},
         .resolve_image_layout = .undefined,
-        // Every texel is written by the covering triangle.
+        // March writes every texel; the layer is read only where resolve writes.
         .load_op = .dont_care,
         .store_op = .store,
         .clear_value = undefined,
