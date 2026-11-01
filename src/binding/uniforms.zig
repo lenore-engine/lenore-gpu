@@ -441,6 +441,15 @@ pub const Clouds = extern struct {
     wind: [2]f32 = .{ 1, 0 },
     stretch: f32 = 1,
     shear: f32 = 0,
+    // The march's cost. Along the view ray, `least_steps` to `steps` as the
+    // shell through the layer is long, a step not much under 60 m; toward the
+    // sun, `light_steps` doubling from 30 m. Guerrilla (SIGGRAPH 2015) march
+    // 64 to 128 and 6; the defaults are its low end. Fewer trade heaps for
+    // grain the temporal history must average away.
+    steps: u32 = 64,
+    least_steps: u32 = 16,
+    light_steps: u32 = 6,
+    padding: u32 = 0,
 };
 
 // The high cloud sheet, drawn once per background pixel from a mipmapped

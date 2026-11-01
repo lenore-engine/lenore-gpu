@@ -111,10 +111,10 @@ test "the lights block begins its array where the shader's does" {
     try testing.expectEqual(ambient + 64, @offsetOf(gpu.LightsUniform, "debug"));
     try testing.expectEqual(ambient + 80, @offsetOf(gpu.LightsUniform, "halo"));
     try testing.expectEqual(ambient + 96, @offsetOf(gpu.LightsUniform, "clouds"));
-    try testing.expectEqual(ambient + 208, @offsetOf(gpu.LightsUniform, "high_clouds"));
-    try testing.expectEqual(ambient + 608, @offsetOf(gpu.LightsUniform, "box_occlusion"));
-    try testing.expectEqual(ambient + 624, @offsetOf(gpu.LightsUniform, "occluders"));
-    try testing.expectEqual(@as(usize, ambient + 624 + gpu.max_occluders * 32 + @sizeOf(gpu.Stars) + @sizeOf(gpu.Moon)), @sizeOf(gpu.LightsUniform));
+    try testing.expectEqual(ambient + 224, @offsetOf(gpu.LightsUniform, "high_clouds"));
+    try testing.expectEqual(ambient + 624, @offsetOf(gpu.LightsUniform, "box_occlusion"));
+    try testing.expectEqual(ambient + 640, @offsetOf(gpu.LightsUniform, "occluders"));
+    try testing.expectEqual(@as(usize, ambient + 640 + gpu.max_occluders * 32 + @sizeOf(gpu.Stars) + @sizeOf(gpu.Moon)), @sizeOf(gpu.LightsUniform));
     // Vulkan specification, Limits: maxUniformBufferRange is at least 16384.
     try testing.expect(@sizeOf(gpu.LightsUniform) <= 16384);
 }
