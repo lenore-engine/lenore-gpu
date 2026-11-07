@@ -132,9 +132,9 @@ test "scene culling is dynamic and fullscreen culling is fixed off" {
 }
 
 test "solid writes depth and pretested shading only accepts its exact value" {
-    const solid = gpu.pipelineDepthStencilState(.solid);
-    const pretested = gpu.pipelineDepthStencilState(.pretested);
-    const blended = gpu.pipelineDepthStencilState(.blended);
+    const solid = gpu.pipelineDepthStencilState(.solid, .reversed);
+    const pretested = gpu.pipelineDepthStencilState(.pretested, .reversed);
+    const blended = gpu.pipelineDepthStencilState(.blended, .reversed);
 
     try testing.expectEqual(vk.Bool32.true, solid.depth_test_enable);
     try testing.expectEqual(vk.Bool32.true, pretested.depth_test_enable);
@@ -143,12 +143,12 @@ test "solid writes depth and pretested shading only accepts its exact value" {
     try testing.expectEqual(vk.Bool32.false, pretested.depth_write_enable);
     try testing.expectEqual(vk.Bool32.false, blended.depth_write_enable);
 
-    // The prepass retains the nearest fragment under `less`; shaded opaque
+    // The prepass retains the nearest fragment under `greater`; shaded opaque
     // geometry then runs only where it reproduces that exact depth. Blended
-    // geometry remains an ordinary less-than test against the retained value.
-    try testing.expectEqual(vk.CompareOp.less, solid.depth_compare_op);
+    // geometry remains an ordinary greater-than test against the retained value.
+    try testing.expectEqual(vk.CompareOp.greater, solid.depth_compare_op);
     try testing.expectEqual(vk.CompareOp.equal, pretested.depth_compare_op);
-    try testing.expectEqual(vk.CompareOp.less, blended.depth_compare_op);
+    try testing.expectEqual(vk.CompareOp.greater, blended.depth_compare_op);
 }
 
 test "pretested opaque shading replaces colour without blending" {
@@ -160,13 +160,13 @@ test "pretested opaque shading replaces colour without blending" {
 }
 
 test "the background passes at the far plane and leaves no depth behind" {
-    const background = gpu.pipelineDepthStencilState(.background);
+    const background = gpu.pipelineDepthStencilState(.background, .reversed);
 
-    // The one mode that has to accept equality. It draws at depth one, the
+    // The one mode that has to accept equality. It draws at depth zero, the
     // pixels it belongs in are the ones the main pass cleared to that same
     // value, and under a strict comparison every one of them fails: the
     // background would be a pass that draws nothing whatever it samples.
-    try testing.expectEqual(vk.CompareOp.less_or_equal, background.depth_compare_op);
+    try testing.expectEqual(vk.CompareOp.greater_or_equal, background.depth_compare_op);
     try testing.expectEqual(vk.Bool32.true, background.depth_test_enable);
 
     // The test is still what keeps it behind the geometry, so switching it off
@@ -266,7 +266,7 @@ test "the two modes that declare no depth attachment test nothing" {
     // attachment. Neither of these does, so what they say about depth has to be
     // inert rather than merely unused.
     for ([2]gpu.PipelineMode{ .additive, .overlay }) |mode| {
-        const state = gpu.pipelineDepthStencilState(mode);
+        const state = gpu.pipelineDepthStencilState(mode, .reversed);
         try testing.expectEqual(vk.Bool32.false, state.depth_test_enable);
         try testing.expectEqual(vk.Bool32.false, state.depth_write_enable);
         try testing.expectEqual(vk.CompareOp.always, state.depth_compare_op);
@@ -320,6 +320,7 @@ test "a described vertex input reaches the pipeline unchanged" {
         .layout = .null_handle,
         .stages = .{ .vertex = .{ .module = .null_handle, .entry_point = "vertexMain" } },
     };
+    try testing.expect(config.depth_direction == .reversed);
     try testing.expectEqual(1, config.vertex_input.binding_count);
     try testing.expectEqual(24, config.vertex_input.bindings[0].stride);
     try testing.expectEqual(vk.Format.r32g32_sfloat, config.vertex_input.attributes[0].format);
@@ -343,4 +344,11 @@ test "dynamic depth bias composes with fixed and dynamic culling" {
         try testing.expectEqual(@as(f32, 2), fixed_raster.depth_bias_slope_factor);
         try testing.expectEqual(@as(f32, 0), fixed_raster.depth_bias_clamp);
     }
+}
+
+test "shadow bakes retain forward depth comparison and writes" {
+    const state = gpu.pipelineDepthStencilState(.solid, gpu.Shadow.depth_direction);
+    try testing.expectEqual(vk.CompareOp.less, state.depth_compare_op);
+    try testing.expectEqual(vk.Bool32.true, state.depth_test_enable);
+    try testing.expectEqual(vk.Bool32.true, state.depth_write_enable);
 }

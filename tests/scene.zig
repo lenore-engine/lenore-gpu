@@ -103,7 +103,7 @@ test "depth is stored between renderings and after shading, for compute to sampl
 
 test "the far plane is what the depth prepass clears to" {
     const depth = pass.prepassDepthAttachment(target);
-    try testing.expectEqual(@as(f32, 1), depth.clear_value.depth_stencil.depth);
+    try testing.expectEqual(@as(f32, 0), depth.clear_value.depth_stencil.depth);
 
     const colour = pass.colourAttachment(target, .{ .clear_colour = .{ 0.1, 0.2, 0.3, 1 } });
     try testing.expectEqual(@as(f32, 0.2), colour.clear_value.color.float_32[1]);

@@ -98,3 +98,18 @@ test "support needs both a width and a period" {
     try testing.expect(!(gpu.GpuTimerSupport{ .valid_bits = 0, .period_ns = 1 }).available());
     try testing.expect(!(gpu.GpuTimerSupport{ .valid_bits = 64, .period_ns = 0 }).available());
 }
+
+test "a pass left unwritten reads as zero and the written ones keep their time" {
+    var results: [gpu.gpu_timer_slots_per_frame]gpu.GpuQueryResult = @splat(.{ 0, 0 });
+    const main = @as(usize, @backingInt(gpu.GpuPass.main));
+    results[main * 2] = .{ 1_000, 1 };
+    results[main * 2 + 1] = .{ 3_000, 1 };
+    // Begun and never ended: the end's value is undefined.
+    const depth = @as(usize, @backingInt(gpu.GpuPass.depth));
+    results[depth * 2] = .{ 5_000, 1 };
+    results[depth * 2 + 1] = .{ 999_999, 0 };
+    const frame = gpu.gpuTimingsOf(&results, .{ .valid_bits = 64, .period_ns = 1 });
+    try testing.expectEqual(@as(u64, 2_000), frame.get(.main));
+    try testing.expectEqual(@as(u64, 0), frame.get(.depth));
+    try testing.expectEqual(@as(u64, 2_000), frame.total());
+}

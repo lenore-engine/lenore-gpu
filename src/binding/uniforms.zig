@@ -358,6 +358,11 @@ pub const DebugView = enum(u32) {
     // as a grey.
     occlusion = 3,
     motion = 4,
+    // Which sun cascade answers each point, red, green, blue and yellow from
+    // the nearest, grey for none, darkened by the sun's shadow there; a band of
+    // two colours is a blend between two cascades.
+    cascades = 5,
+    screen_shadow = 6,
 };
 
 pub const Debug = extern struct {
@@ -576,8 +581,8 @@ pub const Lights = extern struct {
 //
 // One array per quantity rather than an array of cascade records: a scalar per
 // cascade packs into one vector of four, where a record would round each
-// cascade's scalars up to their own vectors. The fourth lane is unused.
-pub const max_sun_cascades = 3;
+// cascade's scalars up to their own vectors, so four cascades fill them.
+pub const max_sun_cascades = 4;
 
 pub const SunShadow = extern struct {
     // World space to each cascade's clip space, from `SunShadowFit` in

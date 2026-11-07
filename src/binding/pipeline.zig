@@ -155,8 +155,11 @@ pub const Culling = union(enum) {
     dynamic,
 };
 
+pub const DepthDirection = enum { reversed, forward };
+
 pub const Config = struct {
     mode: Mode,
+    depth_direction: DepthDirection = .reversed,
     // What the vertex stage reads. `VertexInput.none` for one that reads no
     // buffer. Required rather than defaulted: a stage that does read a buffer
     // and forgets to say so is refused at draw time by the validation layer and
@@ -285,7 +288,7 @@ fn addStream(input: *VertexInput, comptime Stream: type) void {
 // none. `create` hands this structure to the driver only when the rendering
 // info declares a depth attachment, and neither the bloom chain nor the overlay
 // declares one.
-pub fn depthStencilState(mode: Mode) vk.PipelineDepthStencilStateCreateInfo {
+pub fn depthStencilState(mode: Mode, direction: DepthDirection) vk.PipelineDepthStencilStateCreateInfo {
     return .{
         .depth_test_enable = switch (mode) {
             .additive, .overlay => .false,
@@ -293,9 +296,9 @@ pub fn depthStencilState(mode: Mode) vk.PipelineDepthStencilStateCreateInfo {
         },
         .depth_write_enable = if (mode == .solid) .true else .false,
         .depth_compare_op = switch (mode) {
-            .solid, .blended => .less,
+            .solid, .blended => if (direction == .reversed) .greater else .less,
             .pretested => .equal,
-            .background => .less_or_equal,
+            .background => if (direction == .reversed) .greater_or_equal else .less_or_equal,
             .additive, .overlay => .always,
         },
         .depth_bounds_test_enable = .false,
@@ -499,7 +502,7 @@ pub fn create(context: *const Context, config: Config) CreateError!vk.Pipeline {
         .alpha_to_one_enable = .false,
     };
 
-    const depth_stencil = depthStencilState(config.mode);
+    const depth_stencil = depthStencilState(config.mode, config.depth_direction);
     std.debug.assert(config.formats.colour_count >= 1 and config.formats.colour_count <= max_colour_attachments);
     const colour_count: u32 = if (config.formats.colour == null) 0 else config.formats.colour_count;
     const blend_attachments: [max_colour_attachments]vk.PipelineColorBlendAttachmentState =

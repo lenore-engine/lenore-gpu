@@ -11,11 +11,11 @@ test "the environment continues the scene set after the material array" {
     // The joined layout is what the pipeline is built with, so a gap or a
     // collision between the two lists shows up here rather than as a descriptor
     // the shader reads and nobody wrote.
-    // Twenty-four: the material array, the environment's three, the lighting
+    // Twenty-five: the material array, the environment's three, the lighting
     // cache's two, ambient occlusion, the probe field's two, motion, the
     // probe light pass's two results, the cloud layer's four textures and
-    // the cloud pass's result, high cloud map and fibres, three star resources, the moon map, and the cloud shadow map.
-    try testing.expectEqual(@as(usize, 24), gpu.SceneSetBindings.len);
+    // the cloud pass's result, high cloud map and fibres, three star resources, the moon map, the cloud shadow map and screen-space sun shadows.
+    try testing.expectEqual(@as(usize, 25), gpu.SceneSetBindings.len);
     for (gpu.SceneSetBindings, 0..) |binding, index|
         try testing.expectEqual(@as(u32, @intCast(index)), binding.slot);
 

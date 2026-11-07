@@ -78,10 +78,10 @@ pub const Sets = descriptors.Sets(&bindings);
 
 // The sun's maps hold each cascade's bake before last beside the last, so the
 // lookup can fade from one to the other. The near cascade has the fine image
-// to itself; the middle and far ones take two layers each of the coarse one,
+// to itself; the three coarser ones take two layers each of the coarse one,
 // which is a quarter of the fine one's area per layer.
 pub const sun_layers = 2;
-pub const sun_coarse_layers = 4;
+pub const sun_coarse_layers = 6;
 
 // Which of the two sun images a bake writes.
 pub const SunImage = enum { fine, coarse };
@@ -191,6 +191,7 @@ const slope_bias: f32 = 2;
 // slope offset large enough to detach the shadow from its caster's base, so the
 // sun caps the offset in world units; the local maps keep it unclamped, since
 // their perspective depth has no single world-unit scale to cap it by.
+pub const depth_direction: pipeline.DepthDirection = .forward;
 pub const depth_bias: pipeline.DepthBias = .dynamic;
 
 // No culling, for the corpus rather than for a preference. A glTF scene is full
@@ -268,7 +269,7 @@ pub const ShadowPass = struct {
     map: image.Image,
     // One per layer of `map`, for rendering into it.
     sun_views: [sun_layers]vk.ImageView,
-    // The middle and far cascades' maps, two layers each.
+    // The coarser cascades' maps, two layers each.
     coarse: image.Image,
     coarse_views: [sun_coarse_layers]vk.ImageView,
     local: image.Image,
@@ -406,6 +407,7 @@ pub const ShadowPass = struct {
                     // makes the map the nearest caster rather than the last one
                     // drawn.
                     .mode = .solid,
+                    .depth_direction = depth_direction,
                     .vertex_input = vertexInput(skinned),
                     .culling = culling,
                     .formats = .{ .depth = format },

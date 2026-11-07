@@ -31,17 +31,8 @@ pub const depth_usage: vk.ImageUsageFlags = .{
 // carrying it costs either four bytes more per pixel or a precision drop: the
 // two combined formats are 8 and 4 bytes against 4 for plain 32-bit depth.
 //
-// The float format leads, and against 24-bit unorm that ordering buys nothing
-// while the depth range runs from the near plane to the far one. The perspective
-// divide already concentrates precision near the eye, and the float's exponent
-// spends its own precision in the same place, so the two resolve a distance
-// equally well over the whole range.
-//
-// Reversing the depth range is what separates them: it pairs the float's dense
-// end, near zero, with the coarse end of that mapping, and buys orders of
-// magnitude. A unorm gains nothing from reversal because its spacing is uniform.
-// So the float leads because it is the format that leaves reversal open, and not
-// for any advantage it holds unreversed.
+// Reversed camera depth places distant surfaces near zero, where float spacing
+// is finest. A uniform depth format gains no precision from reversing the range.
 pub const depth_candidates = [_]vk.Format{
     .d32_sfloat,
     .x8_d24_unorm_pack32,

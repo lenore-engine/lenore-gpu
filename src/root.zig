@@ -202,10 +202,15 @@ pub const ProbesShader = probes.Shader;
 pub const ProbeRay = probes.ProbeRay;
 pub const ProbeCoefficients = probes.ProbeCoefficients;
 
+pub const Frame3D = @import("3d/root.zig");
+
 pub const Motion = @import("pass/motion.zig");
 
 const ao = @import("pass/ao.zig");
 const probe_light = @import("pass/probe_light.zig");
+pub const ScreenShadow = @import("pass/screen_shadow.zig");
+pub const ScreenShadowPass = ScreenShadow.ScreenShadowPass;
+pub const ScreenShadowShader = ScreenShadow.Shader;
 pub const Ao = ao;
 pub const AoPass = ao.AoPass;
 pub const Temporal = @import("pass/temporal.zig");
@@ -400,6 +405,9 @@ pub const GpuTimestampEdge = timing.Edge;
 pub const gpuTimestampSlot = timing.slot;
 pub const gpu_timestamp_slots_per_frame = timing.slots_per_frame;
 pub const gpuDurationNs = timing.durationNs;
+pub const gpuTimingsOf = timing.frameOf;
+pub const GpuQueryResult = timing.QueryResult;
+pub const gpu_timer_slots_per_frame = timing.slots_per_frame;
 
 pub const PerFrame = per_frame.PerFrame;
 pub const PerFrameInitError = per_frame.InitError;

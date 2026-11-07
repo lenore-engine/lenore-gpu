@@ -28,6 +28,7 @@ const shadow = @import("pass/shadow.zig");
 const motion_pass = @import("pass/motion.zig");
 const temporal = @import("pass/temporal.zig");
 const ao = @import("pass/ao.zig");
+const screen_shadow = @import("pass/screen_shadow.zig");
 const probe_light = @import("pass/probe_light.zig");
 const clouds_pass = @import("pass/clouds.zig");
 const probes = @import("pass/probes.zig");
@@ -85,7 +86,7 @@ pub const scene_extra_set_index = 4;
 // overwritten at run time.
 pub const scene_bindings = materials_module.bindings ++ environment.bindings ++
     lightmap_module.bindings ++ ao.scene_bindings ++ probes.scene_bindings ++ motion_pass.scene_bindings ++
-    probe_light.scene_bindings ++ cloud_map.bindings ++ clouds_pass.scene_bindings ++ cloud_map.high_bindings ++ star_field.bindings ++ moon_bindings ++ clouds_pass.shadow_bindings;
+    probe_light.scene_bindings ++ cloud_map.bindings ++ clouds_pass.scene_bindings ++ cloud_map.high_bindings ++ star_field.bindings ++ moon_bindings ++ clouds_pass.shadow_bindings ++ screen_shadow.scene_bindings;
 
 const SceneSets = descriptors.Sets(&scene_bindings);
 
@@ -661,6 +662,7 @@ pub const Shaders = struct {
     bloom: bloom.Shader,
     shadow: shadow.Shader,
     ao: ao.Shader,
+    screen_shadow: screen_shadow.Shader,
     probe_light: probe_light.Shader,
     // Null is a renderer with no cloud pass: no images, nothing recorded,
     // and the scene set's result slot holds whatever `setCloudLayer` names,
@@ -730,6 +732,10 @@ pub const RecordBatch = struct {
     front_face: vk.FrontFace,
     first_instance: u32,
     instance_count: u32,
+    // False for a batch the camera draws and no shadow bake does. The sun's
+    // caster runs already leave such a batch out; a local bake reads every
+    // batch and skips it by this.
+    casts: bool = true,
     // Replaces binding zero, for a draw whose vertices a prepass produced. Null
     // is the mesh's own buffer. Every other stream still comes from the mesh:
     // the substitute has the same layout, so the pipeline is unchanged.
@@ -865,6 +871,8 @@ pub const Renderer = struct {
     // the main pass reads it whether or not the pass ran; `occlusion_cleared`
     // records that the result already holds the unoccluded one from a frame
     // that did not run it, so a scene with the pass off clears it once.
+    screen_shadows: screen_shadow.ScreenShadowPass,
+    screen_shadow_cleared: bool,
     ambient_occlusion: ao.AoPass,
     occlusion_cleared: bool,
 
@@ -942,7 +950,7 @@ pub const Renderer = struct {
         // against. Asked for here rather than fixed, because what a map costs
         // and what it resolves are the caller's trade to make.
         shadow_map_size: u32,
-        // The middle and far sun cascades' maps, for the same trade.
+        // The coarser sun cascades' maps, for the same trade.
         sun_coarse_map_size: u32,
         // The local lights' layers, for the same trade: `LocalShadowFit` is
         // computed against `map_size`, and `layers` is what
@@ -1045,6 +1053,9 @@ pub const Renderer = struct {
 
         // Reads the camera depth, so it follows the target as the chain does,
         // and its result goes into the scene set the moment both exist.
+        var sss_pass = try screen_shadow.ScreenShadowPass.init(context, memory_allocator, allocator, extent, depth.view, shaders.screen_shadow);
+        errdefer sss_pass.deinit();
+        sss_pass.writeResult(scene.set(0));
         var ao_pass = try ao.AoPass.init(context, memory_allocator, allocator, extent, depth.view, shaders.ao);
         errdefer ao_pass.deinit();
         ao.writeResult(context, scene.set(0), ao_pass.resultView(), ao_pass.resultSampler());
@@ -1340,6 +1351,8 @@ pub const Renderer = struct {
             .background_draws = 0,
             .bloom = bloom_pass,
             .bloom_chains = 0,
+            .screen_shadows = sss_pass,
+            .screen_shadow_cleared = false,
             .ambient_occlusion = ao_pass,
             .occlusion_cleared = false,
             .probe_light = probe_light_pass,
@@ -1376,6 +1389,7 @@ pub const Renderer = struct {
         self.probe_light.deinit();
         self.probe_fallback.deinit();
         self.star_fallback.deinit();
+        self.screen_shadows.deinit();
         self.ambient_occlusion.deinit();
         self.bloom.deinit();
         self.shadows.deinit();
@@ -1651,6 +1665,9 @@ pub const Renderer = struct {
         // after the chain was rebuilt, the chain is a size ahead of a target
         // that was not replaced; it follows the next resize either way, and a
         // chain of the wrong size draws a softer glow rather than a wrong frame.
+        try self.screen_shadows.recreate(.{ .width = depth.width, .height = depth.height }, depth.view);
+        self.screen_shadow_cleared = false;
+        self.screen_shadows.writeResult(self.scene.set(0));
         try self.ambient_occlusion.recreate(.{ .width = depth.width, .height = depth.height }, depth.view);
         self.occlusion_cleared = false;
         try self.probe_light.recreate(.{ .width = depth.width, .height = depth.height }, depth.view);
@@ -1859,6 +1876,7 @@ pub const Renderer = struct {
         var last_source: ?mesh_module.VertexSource = null;
 
         for (batches) |batch| {
+            if (!batch.casts) continue;
             const material = self.material_records[batch.material_index].?;
             // One axis, not the main pass's two. The bake tests the cutoff
             // against base colour at the mesh's own set-0 UV and reads no
@@ -2135,6 +2153,15 @@ pub const Renderer = struct {
     // Makes the stored depth and motion visible to the main rendering.
     pub fn endDepthPrepass(self: *Renderer, command_buffer: vk.CommandBuffer) void {
         pass.endDepthPrepass(self.context, command_buffer, self.mainPassTarget());
+    }
+
+    // Before AO: null leaves a neutral result, cleared once after switching
+    // off or resizing. The pass restores depth before returning.
+    pub fn recordScreenShadow(self: *Renderer, command_buffer: vk.CommandBuffer, frame: ?screen_shadow.Frame) void {
+        if (frame != null or !self.screen_shadow_cleared) {
+            self.screen_shadows.record(command_buffer, self.depth.handle, frame);
+            self.screen_shadow_cleared = frame == null;
+        }
     }
 
     // Between the prepass and the shaded pass, which is the one place the

@@ -264,7 +264,7 @@ test "the additive mode sums the source into the destination and reads no alpha"
 }
 
 test "the additive mode has no depth behaviour to inherit" {
-    const depth = gpu.pipelineDepthStencilState(.additive);
+    const depth = gpu.pipelineDepthStencilState(.additive, .reversed);
     try testing.expectEqual(vk.Bool32.false, depth.depth_test_enable);
     try testing.expectEqual(vk.Bool32.false, depth.depth_write_enable);
 }

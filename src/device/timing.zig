@@ -29,6 +29,8 @@ pub const Pass = enum {
     atmosphere,
     shadow,
     depth,
+    // Screen-space sun visibility from the completed camera depth.
+    screen_shadow,
     // The ambient occlusion estimate, and then its two blurs, between the
     // prepass and the shaded pass. Two rows because they scale differently:
     // the estimate's taps spread with the radius on screen, the blur's are a
@@ -45,6 +47,8 @@ pub const Pass = enum {
     cloud_shadow,
     main,
     after_main,
+    // Frame zero's fog volumes, between the main pass and the output.
+    fog,
     // The temporal resolve, when the renderer has one.
     temporal,
     meter,
@@ -216,29 +220,39 @@ pub const GpuTimer = struct {
         if (!self.support.available()) return null;
         if (!self.written[frame_index]) return null;
 
-        var ticks: [slots_per_frame]u64 = @splat(0);
+        // Each query as its value and then its availability. A renderer
+        // that does not mark every pass leaves the others reset and never
+        // written, and the call answers `not_ready` for the run; those passes
+        // read as zero rather than losing the frame.
+        var results: [slots_per_frame]QueryResult = @splat(.{ 0, 0 });
         const result = context.device.getQueryPoolResults(
             self.pool,
             firstSlot(frame_index),
             slots_per_frame,
-            @sizeOf(@TypeOf(ticks)),
-            &ticks,
-            @sizeOf(u64),
-            .{ .@"64_bit" = true },
+            @sizeOf(@TypeOf(results)),
+            &results,
+            @sizeOf(QueryResult),
+            .{ .@"64_bit" = true, .with_availability_bit = true },
         ) catch return null;
-        // `not_ready` is a frame whose queries were reset and never written,
-        // which is what a pass that recorded nothing leaves behind.
-        if (result != .success) return null;
-
-        var frame: Frame = .{};
-        for (0..Pass.count) |index| {
-            frame.pass_ns[index] = durationNs(
-                ticks[index * 2],
-                ticks[index * 2 + 1],
-                self.support.valid_bits,
-                self.support.period_ns,
-            );
-        }
-        return frame;
+        if (result != .success and result != .not_ready) return null;
+        return frameOf(&results, self.support);
     }
 };
+
+// A query's 64-bit value and its availability, nonzero once written.
+pub const QueryResult = [2]u64;
+
+// The decomposition of one frame's results. A pass with either edge
+// unwritten took no time; its values are undefined without `partial_bit`.
+pub fn frameOf(results: *const [slots_per_frame]QueryResult, support: Support) Frame {
+    var frame: Frame = .{};
+    for (0..Pass.count) |index| {
+        const begin = results[index * 2];
+        const end = results[index * 2 + 1];
+        frame.pass_ns[index] = if (begin[1] == 0 or end[1] == 0)
+            0
+        else
+            durationNs(begin[0], end[0], support.valid_bits, support.period_ns);
+    }
+    return frame;
+}

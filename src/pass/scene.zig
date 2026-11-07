@@ -161,11 +161,7 @@ pub fn colourAttachment(target: Target, options: Options) vk.RenderingAttachment
 // the main rendering to load. The store is required across the two dynamic
 // rendering instances.
 //
-// The clear is 1.0 because that is the far plane. The camera builds its
-// projection with zmath's `perspectiveFovRh`, whose third column is
-// `far / (near - far)`: a point on the near plane leaves it with depth 0 and one
-// on the far plane with depth 1. zmath keeps the other convention in a separate
-// `perspectiveFovRhGl`, which maps to [-1, 1] instead.
+// Reversed camera depth puts the far plane at zero and the near plane at one.
 pub fn prepassDepthAttachment(target: Target) vk.RenderingAttachmentInfo {
     return .{
         .image_view = target.depth_view,
@@ -174,7 +170,7 @@ pub fn prepassDepthAttachment(target: Target) vk.RenderingAttachmentInfo {
         .resolve_image_layout = .undefined,
         .load_op = .clear,
         .store_op = .store,
-        .clear_value = .{ .depth_stencil = .{ .depth = 1, .stencil = 0 } },
+        .clear_value = .{ .depth_stencil = .{ .depth = 0, .stencil = 0 } },
     };
 }
 
@@ -189,7 +185,7 @@ pub fn mainDepthAttachment(target: Target) vk.RenderingAttachmentInfo {
         .resolve_image_layout = .undefined,
         .load_op = .load,
         .store_op = .store,
-        .clear_value = .{ .depth_stencil = .{ .depth = 1, .stencil = 0 } },
+        .clear_value = .{ .depth_stencil = .{ .depth = 0, .stencil = 0 } },
     };
 }
 
