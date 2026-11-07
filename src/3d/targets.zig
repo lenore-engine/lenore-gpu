@@ -1,7 +1,7 @@
 // The 3D frame's colour and depth at the render extent: the opaque, sky and
 // transparent passes draw into them, and the output pass reads the colour.
-// Beside them the fog pass's light and transmittance, which the output pass
-// lays over the colour.
+// Beside them the fog pass's light and transmittance, at half the extent, which
+// the output pass lays over the colour.
 //
 // No prepass and no history, so these are the only frame-sized images the
 // frame owns. Depth stays sampled because the application's after-main hooks
@@ -27,22 +27,36 @@ pub const fog_format: vk.Format = .r16g16b16a16_sfloat;
 // swapchain takes it, for the enlarging draw to read texel by texel.
 pub const display_format: vk.Format = .r8g8b8a8_unorm;
 
+// The fog at half the render extent each way, rounded up so its last texel
+// still covers the colour's last. A fog is smooth over the picture, and its
+// march, two octaves of noise per volume at every step, was most of a frame
+// inside a room-sized volume (Rogue: 5.84 ms of 7.33 at 643x403). The output
+// pass brings it back to the colour's extent, weighing each fog texel by how
+// near its depth is to the texel it lands on, so a figure standing in the fog
+// does not pick up the fog behind it at its edge.
+pub fn fogExtent(extent: vk.Extent2D) vk.Extent2D {
+    return .{ .width = @divCeil(extent.width, 2), .height = @divCeil(extent.height, 2) };
+}
+
 pub const Targets = struct {
     colour: image.Image,
     depth: image.Image,
-    // rgb the light the fog scatters toward the eye, a what it lets through.
+    // rgb the light the fog scatters toward the eye, a what it lets through,
+    // at `fog_extent`.
     fog: image.Image,
     display: image.Image,
     extent: vk.Extent2D,
+    fog_extent: vk.Extent2D,
 
     pub fn init(context: *const Context, memory_allocator: *memory.MemoryAllocator, extent: vk.Extent2D) CreateError!Targets {
         var colour = try attachment.createHdr(context, memory_allocator, extent);
         errdefer colour.deinit();
         var depth = try attachment.createDepth(context, memory_allocator, extent);
         errdefer depth.deinit();
+        const fog_extent = fogExtent(extent);
         var fog = try image.Image.init(context, memory_allocator, .{
-            .width = extent.width,
-            .height = extent.height,
+            .width = fog_extent.width,
+            .height = fog_extent.height,
             .format = fog_format,
             .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
         });
@@ -53,7 +67,7 @@ pub const Targets = struct {
             .format = display_format,
             .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
         });
-        return .{ .colour = colour, .depth = depth, .fog = fog, .display = display, .extent = extent };
+        return .{ .colour = colour, .depth = depth, .fog = fog, .display = display, .extent = extent, .fog_extent = fog_extent };
     }
 
     pub fn deinit(self: *Targets) void {

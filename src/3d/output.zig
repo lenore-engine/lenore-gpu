@@ -15,6 +15,9 @@ const bindings = [_]descriptors.Binding{
     .{ .slot = 1, .name = "palette", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     .{ .slot = 2, .name = "fog", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     .{ .slot = 3, .name = "resolved", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // Read texel by texel, to bring the half-extent fog back to the colour's
+    // without carrying the fog behind a figure onto its edge.
+    .{ .slot = 4, .name = "depth", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 const Sets = descriptors.Sets(&bindings);
 const OutputPushConstants = extern struct {
@@ -185,6 +188,7 @@ pub const Output = struct {
         self.write(bindings[0].slot, targets.colour.view, self.sampler);
         self.write(bindings[2].slot, targets.fog.view, self.sampler);
         self.write(bindings[3].slot, targets.display.view, self.sampler);
+        self.write(bindings[4].slot, targets.depth.view, self.sampler);
     }
 
     // Under enlargement, before `begin`: every texel's display colour once,

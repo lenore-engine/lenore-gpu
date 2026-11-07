@@ -1,13 +1,14 @@
 // Local fog: one screen-covering triangle into the targets' fog image, after
-// the main pass. Each pixel marches its view ray through the level's fog
-// volumes, from the near plane to the surface depth, and writes the light
-// they scatter toward the eye and the share of the surface they let through.
-// The output pass lays that over the colour.
+// the main pass, at half the render extent each way. Each pixel marches its
+// view ray through the level's fog volumes, from the near plane to the nearest
+// surface of the four colour texels it covers, and writes the light they
+// scatter toward the eye and the share of the surface they let through. The
+// output pass brings that back to the colour's extent and lays it over.
 //
 // A fragment pass rather than compute: it reads the frame's camera and light
 // from set 0 and the sun's map from the shadow pass's set, both of which are
 // declared to the fragment stage, and writes a colour attachment at the
-// render extent.
+// fog extent.
 //
 // Set 1 is this pass's: the surface depth. The volumes ride in the frame's
 // light block (`Light.fog_volumes`), where every pixel of a wave reads the
@@ -180,8 +181,10 @@ pub const Fog = struct {
             .store_op = .store,
             .clear_value = .{ .color = .{ .float_32 = .{ 0, 0, 0, 1 } } },
         };
+        // At the fog image's own extent, half the colour's (`fogExtent`).
+        const extent = targets.fog_extent;
         device.cmdBeginRendering(command_buffer, &.{
-            .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = targets.extent },
+            .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .layer_count = 1,
             .view_mask = 0,
             .color_attachment_count = 1,
@@ -190,12 +193,12 @@ pub const Fog = struct {
         device.cmdSetViewport(command_buffer, 0, &.{.{
             .x = 0,
             .y = 0,
-            .width = @floatFromInt(targets.extent.width),
-            .height = @floatFromInt(targets.extent.height),
+            .width = @floatFromInt(extent.width),
+            .height = @floatFromInt(extent.height),
             .min_depth = 0,
             .max_depth = 1,
         }});
-        device.cmdSetScissor(command_buffer, 0, &.{.{ .offset = .{ .x = 0, .y = 0 }, .extent = targets.extent }});
+        device.cmdSetScissor(command_buffer, 0, &.{.{ .offset = .{ .x = 0, .y = 0 }, .extent = extent }});
         device.cmdBindPipeline(command_buffer, .graphics, self.pipeline);
         frame_set.bind(self.context, command_buffer, self.layout, frame);
         device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, 1, &.{ self.sets.set(0), shadow.set() }, &.{});
