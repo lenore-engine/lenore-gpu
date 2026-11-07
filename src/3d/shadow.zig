@@ -158,7 +158,7 @@ pub const ShadowMap = struct {
                     .depth_direction = .forward,
                     .vertex_input = input,
                     .culling = .{ .fixed = .{} },
-                    .formats = .{ .depth = map.format, .colour_count = 0 },
+                    .formats = .{ .depth = map.format },
                     .layout = layout,
                     // Pushes a sloped caster's depth away from the light by its
                     // slope, where one constant would be too little on steep
