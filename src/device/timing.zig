@@ -46,9 +46,9 @@ pub const Pass = enum {
     cloud_resolve,
     cloud_shadow,
     main,
-    after_main,
     // Frame zero's fog volumes, between the main pass and the output.
     fog,
+    after_main,
     // The temporal resolve, when the renderer has one.
     temporal,
     meter,

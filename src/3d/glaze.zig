@@ -12,6 +12,12 @@
 // nothing writes it while the glaze is drawn, so a draw may read the picture
 // under it, as water reads what it mirrors.
 //
+// And it holds the fog, which is recorded before the glaze for this. The
+// output lays the whole fog over the surfaces and the glaze over that, so a
+// draw that stands in the fog takes the part in front of itself into its own
+// light (`fogFront` and `fogLaid` in `include/fog_target.slang`), or it would
+// show as clear far off as near.
+//
 // Draws use `pipeline.Mode.overlay` against `targets.glaze_format`: light
 // already multiplied by coverage, with the coverage in the second output, so
 // what is laid down accumulates as a premultiplied colour over coverage.
@@ -31,6 +37,8 @@ pub const bindings = [_]descriptors.Binding{
     .{ .slot = 0, .name = "depth", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     // The colour, at the render extent.
     .{ .slot = 1, .name = "colour", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // The fog's light and transmittance, at the fog extent.
+    .{ .slot = 2, .name = "fog", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 const Sets = descriptors.Sets(&bindings);
 
@@ -69,6 +77,7 @@ pub const Glaze = struct {
         const infos = [_]vk.DescriptorImageInfo{
             .{ .sampler = self.sampler, .image_view = targets.depth.view, .image_layout = scene_pass.sampled_layout },
             .{ .sampler = self.sampler, .image_view = targets.colour.view, .image_layout = scene_pass.sampled_layout },
+            .{ .sampler = self.sampler, .image_view = targets.fog.view, .image_layout = .shader_read_only_optimal },
         };
         var writes: [bindings.len]vk.WriteDescriptorSet = undefined;
         for (&writes, bindings, &infos) |*write, binding, *info| write.* = .{
@@ -92,9 +101,10 @@ pub const Glaze = struct {
         return self.sets.layout;
     }
 
-    // After the main pass has closed, which leaves its depth sampled. Opens a
-    // rendering into the glaze, cleared to nothing, for the application's
-    // draws; `end` closes it.
+    // After the main pass has closed, which leaves its depth sampled, and
+    // after the fog, which leaves its image sampled. Opens a rendering into
+    // the glaze, cleared to nothing, for the application's draws; `end`
+    // closes it.
     pub fn begin(self: *const Glaze, command_buffer: vk.CommandBuffer, targets: *const Targets) void {
         const device = self.context.device;
         device.cmdPipelineBarrier2(command_buffer, &.{

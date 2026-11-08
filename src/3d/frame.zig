@@ -6,9 +6,9 @@
 //   recordOverhead  the overhead map, likewise
 //   recordMain    opaque, then the sky at the far plane, then what blends;
 //                 the application's draws; endMain
-//   beginGlaze    the application's translucent draws over the picture;
-//                 endGlaze
 //   recordFog     the fog volumes' light and transmittance over the depth
+//   beginGlaze    the application's translucent draws over the picture,
+//                 which read the fog; endGlaze
 //   beginOutput   the swapchain image opened; the output drawn
 //   endOutput     after the caller's UI, closed for presentation
 //
@@ -201,20 +201,21 @@ pub const Frame = struct {
         self.surfaces.end(command_buffer, &self.targets);
     }
 
-    // After `endMain`; the application's glaze draws follow, which `endGlaze`
-    // closes. Every frame, with draws or none: the output reads the glaze
-    // whether or not anything was laid down.
+    // After `endMain`, which leaves depth sampled; before `beginGlaze`, whose
+    // draws read the fog.
+    pub fn recordFog(self: *const Frame, command_buffer: vk.CommandBuffer, frame: usize, constants: fog_pass.PushConstants) void {
+        self.fog.record(command_buffer, &self.frame_set, frame, &self.shadow, &self.overhead, &self.targets, constants);
+    }
+
+    // After `recordFog`; the application's glaze draws follow, which
+    // `endGlaze` closes. Every frame, with draws or none: the output reads
+    // the glaze whether or not anything was laid down.
     pub fn beginGlaze(self: *const Frame, command_buffer: vk.CommandBuffer) void {
         self.glaze.begin(command_buffer, &self.targets);
     }
 
     pub fn endGlaze(self: *const Frame, command_buffer: vk.CommandBuffer) void {
         self.glaze.end(command_buffer, &self.targets);
-    }
-
-    // After `endMain`, which leaves depth sampled; before `beginOutput`.
-    pub fn recordFog(self: *const Frame, command_buffer: vk.CommandBuffer, frame: usize, constants: fog_pass.PushConstants) void {
-        self.fog.record(command_buffer, &self.frame_set, frame, &self.shadow, &self.overhead, &self.targets, constants);
     }
 
     // Under enlargement the texels are resolved at the render extent first,

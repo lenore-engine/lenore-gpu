@@ -3,7 +3,8 @@
 // view ray through the level's fog volumes, from the near plane to the nearest
 // surface of the four colour texels it covers, and writes the light they
 // scatter toward the eye and the share of the surface they let through. The
-// output pass brings that back to the colour's extent and lays it over.
+// output pass brings that back to the colour's extent and lays it over, and
+// the glaze's draws, recorded after it, take the part in front of them.
 //
 // A fragment pass rather than compute: it reads the frame's camera and light
 // from set 0 and the sun's map from the shadow pass's set, both of which are
@@ -162,7 +163,8 @@ pub const Fog = struct {
     }
 
     // After the main pass has closed and left depth sampled. Leaves the fog
-    // image sampled for the output pass's fragment stage.
+    // image sampled for the fragment stages of the glaze's draws and the
+    // output.
     pub fn record(
         self: *const Fog,
         command_buffer: vk.CommandBuffer,
@@ -215,8 +217,9 @@ pub const Fog = struct {
 
 const Transition = enum { to_attachment, to_sampled };
 
-// Into the attachment from whatever last frame's output read, whose contents
-// are replaced whole; out of it for this frame's output.
+// Into the attachment, its contents replaced whole, after last frame's reads
+// by the glaze's draws and the output, all in fragment stages; out of it for
+// this frame's.
 fn fogBarrier(handle: vk.Image, transition: Transition) vk.ImageMemoryBarrier2 {
     const range: vk.ImageSubresourceRange = .{ .aspect_mask = .{ .color_bit = true }, .base_mip_level = 0, .level_count = 1, .base_array_layer = 0, .layer_count = 1 };
     return switch (transition) {
