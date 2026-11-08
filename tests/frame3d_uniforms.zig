@@ -26,7 +26,7 @@ test "the camera and light blocks are whole rows with no padding" {
     try expectRows(Camera);
     try expectRows(Light);
     try testing.expectEqual(@as(usize, 128), @sizeOf(Camera));
-    try testing.expectEqual(@as(usize, 1920), @sizeOf(Light));
+    try testing.expectEqual(@as(usize, 1936), @sizeOf(Light));
 }
 
 test "the framebuffer camera flips the matrix's y column and the ray basis's up together" {

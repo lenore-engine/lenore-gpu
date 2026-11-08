@@ -87,6 +87,12 @@ pub const Light = extern struct {
     // The flat cloud layer: x coverage in [0, 1], y opacity, z the noise's
     // scale in metres, w the wind's speed in metres per second.
     clouds: [4]f32 align(16),
+    // Light shafts over the clouds' lit pools, which the fog pass lays as a
+    // veil: x how high a shaft reaches along the sun, in metres, zero drawing
+    // none; y the veil's opacity where everything below it is lit; z the most
+    // a shaft leans from upright, radians; w the height of the ground the
+    // shafts stand on, in metres.
+    shafts: [4]f32 align(16),
     // World space to the shadow map's clip space, for the view the map was
     // last baked from. Published with the bake, never ahead of it, so a
     // surface never reads a map through another view's matrix.
