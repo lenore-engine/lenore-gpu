@@ -21,10 +21,14 @@ pub const mat4 = binding.mat4;
 pub const Instance = frame_set.Instance;
 pub const Joint = frame_set.Joint;
 
-// The fog volumes' rows in the light block: sixteen volumes of six rows,
-// `lenore-scene`'s `fog_volume.Texels` as it packs them. The engine, which
-// names both modules, asserts that the two sizes agree.
+// The fog shader's volume rows in the light block: what `lenore-scene`'s
+// `fog_volume.Texels` packs for the engine's shader, or an application's
+// fog shader's own volumes. The engine, which names both modules, asserts
+// that the scene's fit.
 pub const fog_volume_rows = 16 * 6;
+
+// The light block's rows the application fills for its own shaders.
+pub const application_rows = 8;
 
 pub const Camera = extern struct {
     // Row vectors, as zmath stores a `Mat`; nothing transposes.
@@ -87,12 +91,6 @@ pub const Light = extern struct {
     // The flat cloud layer: x coverage in [0, 1], y opacity, z the noise's
     // scale in metres, w the wind's speed in metres per second.
     clouds: [4]f32 align(16),
-    // Light shafts over the clouds' lit pools, which the fog pass lays as a
-    // veil: x how high a shaft reaches along the sun, in metres, zero drawing
-    // none; y the veil's opacity where everything below it is lit; z the most
-    // a shaft leans from upright, radians; w the height of the ground the
-    // shafts stand on, in metres.
-    shafts: [4]f32 align(16),
     // World space to the shadow map's clip space, for the view the map was
     // last baked from. Published with the bake, never ahead of it, so a
     // surface never reads a map through another view's matrix.
@@ -113,6 +111,14 @@ pub const Light = extern struct {
     // smooth; y the width of the dithered step between two bands, in bands,
     // zero leaving it hard; zw where the ordered pattern starts, in texels.
     toon: [4]f32 align(16),
+    // World space to the overhead map's clip space, published with its bake
+    // as the shadow's matrix is with its own.
+    overhead_view_projection: Mat4 align(16),
+    // w one when the overhead map holds a bake through that matrix, zero when
+    // it holds nothing to read. xyz not read.
+    overhead: [4]f32 align(16),
+    // The application's, as it packs them; nothing of the engine's reads them.
+    application: [application_rows][4]f32 align(16),
     // The level's fog volumes, which the fog pass marches through; the pass's
     // push constants say how many are in use.
     fog_volumes: [fog_volume_rows][4]f32 align(16),

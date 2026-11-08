@@ -1,7 +1,8 @@
 // The 3D frame's colour and depth at the render extent: the opaque, sky and
 // transparent passes draw into them, and the output pass reads the colour.
 // Beside them the fog pass's light and transmittance, at half the extent, which
-// the output pass lays over the colour.
+// the output pass lays over the colour, and the glaze, the application's
+// translucent draws, which it lays over both.
 //
 // No prepass and no history, so these are the only frame-sized images the
 // frame owns. Depth stays sampled because the application's after-main hooks
@@ -22,6 +23,11 @@ pub const CreateError = attachment.CreateError;
 // and transmittance change by fractions of a percent from texel to texel, and
 // the output pass tells a gradient from a flat surface by that change.
 pub const fog_format: vk.Format = .r16g16b16a16_sfloat;
+
+// Half floats for the glaze too: it holds light in the colour target's scale,
+// which the output pass tone-maps as it does the surfaces', and a premultiplied
+// colour over coverage.
+pub const glaze_format: vk.Format = .r16g16b16a16_sfloat;
 
 // The output's display colour at the render extent, already encoded as the
 // swapchain takes it, for the enlarging draw to read texel by texel.
@@ -44,6 +50,9 @@ pub const Targets = struct {
     // rgb the light the fog scatters toward the eye, a what it lets through,
     // at `fog_extent`.
     fog: image.Image,
+    // rgb light already multiplied by its coverage, a the coverage, at the
+    // render extent.
+    glaze: image.Image,
     display: image.Image,
     extent: vk.Extent2D,
     fog_extent: vk.Extent2D,
@@ -61,17 +70,25 @@ pub const Targets = struct {
             .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
         });
         errdefer fog.deinit();
+        var glaze = try image.Image.init(context, memory_allocator, .{
+            .width = extent.width,
+            .height = extent.height,
+            .format = glaze_format,
+            .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
+        });
+        errdefer glaze.deinit();
         const display = try image.Image.init(context, memory_allocator, .{
             .width = extent.width,
             .height = extent.height,
             .format = display_format,
             .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
         });
-        return .{ .colour = colour, .depth = depth, .fog = fog, .display = display, .extent = extent, .fog_extent = fog_extent };
+        return .{ .colour = colour, .depth = depth, .fog = fog, .glaze = glaze, .display = display, .extent = extent, .fog_extent = fog_extent };
     }
 
     pub fn deinit(self: *Targets) void {
         self.display.deinit();
+        self.glaze.deinit();
         self.fog.deinit();
         self.depth.deinit();
         self.colour.deinit();
@@ -93,5 +110,9 @@ pub const Targets = struct {
 
     pub fn depthFormat(self: *const Targets) vk.Format {
         return self.depth.format;
+    }
+
+    pub fn glazeFormat(self: *const Targets) vk.Format {
+        return self.glaze.format;
     }
 };

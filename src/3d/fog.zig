@@ -10,7 +10,9 @@
 // declared to the fragment stage, and writes a colour attachment at the
 // fog extent.
 //
-// Set 1 is this pass's: the surface depth. The volumes ride in the frame's
+// Set 1 is this pass's: the surface depth; set 2 the shadow map's and set 3
+// the overhead map's, which an application's fog shader may read for a medium
+// lying on the ground and the engine's does not. The volumes ride in the frame's
 // light block (`Light.fog_volumes`), where every pixel of a wave reads the
 // same rows: a uniform read that is all but free, where a texture fetch per
 // row at every step and every tap was most of the pass's cost.
@@ -74,13 +76,14 @@ pub const Fog = struct {
         allocator: Allocator,
         frame_set: *const FrameSet,
         shadow: *const ShadowMap,
+        overhead: *const ShadowMap,
         targets: *const Targets,
         shader: Shader,
     ) InitError!Fog {
         var sets = try Sets.init(context, allocator, 1);
         errdefer sets.deinit(context, allocator);
         const layout = try pipeline.createLayout(context, .{
-            .descriptor_sets = &.{ frame_set.layout(), sets.layout, shadow.setLayout() },
+            .descriptor_sets = &.{ frame_set.layout(), sets.layout, shadow.setLayout(), overhead.setLayout() },
             .push_constants = &.{push_range},
         });
         errdefer context.device.destroyPipelineLayout(layout, null);
@@ -166,6 +169,7 @@ pub const Fog = struct {
         frame_set: *const FrameSet,
         frame: usize,
         shadow: *const ShadowMap,
+        overhead: *const ShadowMap,
         targets: *const Targets,
         constants: PushConstants,
     ) void {
@@ -201,7 +205,7 @@ pub const Fog = struct {
         device.cmdSetScissor(command_buffer, 0, &.{.{ .offset = .{ .x = 0, .y = 0 }, .extent = extent }});
         device.cmdBindPipeline(command_buffer, .graphics, self.pipeline);
         frame_set.bind(self.context, command_buffer, self.layout, frame);
-        device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, 1, &.{ self.sets.set(0), shadow.set() }, &.{});
+        device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, 1, &.{ self.sets.set(0), shadow.set(), overhead.set() }, &.{});
         device.cmdPushConstants(command_buffer, self.layout, push_range.stage_flags, push_range.offset, push_range.size, @ptrCast(&constants));
         device.cmdDraw(command_buffer, 3, 1, 0, 0);
         device.cmdEndRendering(command_buffer);

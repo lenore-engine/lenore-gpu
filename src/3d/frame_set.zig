@@ -41,7 +41,8 @@ const entries = [_]Entry{
         .ring = .instances,
     },
     .{
-        .binding = .{ .slot = 2, .name = "light", .kind = .uniform_buffer_dynamic, .stages = .{ .fragment_bit = true } },
+        // The vertex stage reads the overhead map's view from it.
+        .binding = .{ .slot = 2, .name = "light", .kind = .uniform_buffer_dynamic, .stages = .{ .vertex_bit = true, .fragment_bit = true } },
         .ring = .light,
     },
     .{

@@ -3,18 +3,22 @@
 //
 //   update        the slot's camera, instances, joints and light
 //   recordShadow  the map, when the caller's staleness policy asks for a bake
+//   recordOverhead  the overhead map, likewise
 //   recordMain    opaque, then the sky at the far plane, then what blends;
 //                 the application's draws; endMain
+//   beginGlaze    the application's translucent draws over the picture;
+//                 endGlaze
 //   recordFog     the fog volumes' light and transmittance over the depth
 //   beginOutput   the swapchain image opened; the output drawn
 //   endOutput     after the caller's UI, closed for presentation
 //
-// What the frame does not decide: when the shadow is stale, the light's
-// colours, the exposure. Those are the caller's, from the scene and the clock.
+// What the frame does not decide: when the shadow or the overhead map is
+// stale, the light's colours, the exposure. Those are the caller's, from the scene and the clock.
 
 const std = @import("std");
 const vk = @import("vulkan");
 const Context = @import("../device/context.zig").Context;
+const descriptors = @import("../binding/descriptors.zig");
 const memory = @import("../memory/allocator.zig");
 const resources = @import("../store/resources.zig");
 const material_storage = @import("../binding/materials.zig");
@@ -24,6 +28,7 @@ const frame_set = @import("frame_set.zig");
 const materials = @import("materials.zig");
 const opaque_pass = @import("opaque.zig");
 const fog_pass = @import("fog.zig");
+const glaze_pass = @import("glaze.zig");
 const output_pass = @import("output.zig");
 const shadow = @import("shadow.zig");
 const sky_pass = @import("sky.zig");
@@ -54,7 +59,7 @@ pub const Config = struct {
 
 pub const InitError = targets.CreateError || frame_set.InitError || materials.InitError ||
     shadow.InitError || opaque_pass.InitError || sky_pass.Sky.InitError || output_pass.Output.InitError ||
-    fog_pass.Fog.InitError;
+    fog_pass.Fog.InitError || descriptors.InitError;
 
 pub const Frame = struct {
     context: *const Context,
@@ -63,10 +68,15 @@ pub const Frame = struct {
     frame_set: frame_set.FrameSet,
     materials: materials.Materials,
     shadow: shadow.ShadowMap,
+    // The casters seen from straight above. Nothing in the frame reads it;
+    // it is there for the application's own passes, which find its view in
+    // the light block.
+    overhead: shadow.ShadowMap,
     surfaces: opaque_pass.Opaque,
     transparent: transparent_pass.Transparent,
     sky: sky_pass.Sky,
     fog: fog_pass.Fog,
+    glaze: glaze_pass.Glaze,
     output: output_pass.Output,
 
     // Fills `self` in place: the passes keep pointers into the frame set and
@@ -84,8 +94,14 @@ pub const Frame = struct {
             .frame = self.frame_set.layout(),
             .material_array = self.materials.arrayLayout(),
             .material_textures = self.materials.textureLayout(),
-        });
+        }, shadow.map_size);
         errdefer self.shadow.deinit();
+        self.overhead = try .init(context, memory_allocator, allocator, config.shaders.shadow, .{
+            .frame = self.frame_set.layout(),
+            .material_array = self.materials.arrayLayout(),
+            .material_textures = self.materials.textureLayout(),
+        }, shadow.overhead_map_size);
+        errdefer self.overhead.deinit();
         const colour_format = self.targets.colourFormat();
         const depth_format = self.targets.depthFormat();
         self.surfaces = try .init(context, config.shaders.surfaces, .{
@@ -99,17 +115,21 @@ pub const Frame = struct {
         errdefer self.transparent.deinit();
         self.sky = try .init(context, allocator, &self.frame_set, &self.targets, config.shaders.sky);
         errdefer self.sky.deinit(allocator);
-        self.fog = try .init(context, allocator, &self.frame_set, &self.shadow, &self.targets, config.shaders.fog);
+        self.fog = try .init(context, allocator, &self.frame_set, &self.shadow, &self.overhead, &self.targets, config.shaders.fog);
         errdefer self.fog.deinit(allocator);
+        self.glaze = try .init(context, allocator, &self.targets, config.output_sampler);
+        errdefer self.glaze.deinit(allocator);
         self.output = try .init(context, allocator, &self.targets, config.output_sampler, config.present_format, config.shaders.output);
     }
 
     pub fn deinit(self: *Frame) void {
         self.output.deinit(self.allocator);
+        self.glaze.deinit(self.allocator);
         self.fog.deinit(self.allocator);
         self.sky.deinit(self.allocator);
         self.transparent.deinit();
         self.surfaces.deinit();
+        self.overhead.deinit();
         self.shadow.deinit();
         self.materials.deinit(self.context);
         self.frame_set.deinit(self.context, self.allocator);
@@ -121,6 +141,7 @@ pub const Frame = struct {
     pub fn resize(self: *Frame, memory_allocator: *memory.MemoryAllocator, render_extent: vk.Extent2D) targets.CreateError!void {
         try self.targets.resize(self.context, memory_allocator, render_extent);
         self.fog.rebind(&self.targets);
+        self.glaze.rebind(&self.targets);
         self.output.rebind(&self.targets);
     }
 
@@ -156,6 +177,16 @@ pub const Frame = struct {
         return self.shadow.baked;
     }
 
+    // `bake.view_projection` looks straight down over the casters.
+    pub fn recordOverhead(self: *Frame, command_buffer: vk.CommandBuffer, frame: usize, batches: []const renderer.RecordBatch, bake: shadow.Bake) void {
+        self.overhead.record(command_buffer, &self.frame_set, frame, &self.materials, batches, bake);
+    }
+
+    // As `shadowReady`, for the light's `overhead.w`.
+    pub fn overheadReady(self: *const Frame) bool {
+        return self.overhead.baked;
+    }
+
     // `batches` in the world's order: solid and masked are drawn where they
     // stand, blended ones in the order given. The rendering stays open after
     // this for the application's own draws, which `endMain` closes.
@@ -170,9 +201,20 @@ pub const Frame = struct {
         self.surfaces.end(command_buffer, &self.targets);
     }
 
+    // After `endMain`; the application's glaze draws follow, which `endGlaze`
+    // closes. Every frame, with draws or none: the output reads the glaze
+    // whether or not anything was laid down.
+    pub fn beginGlaze(self: *const Frame, command_buffer: vk.CommandBuffer) void {
+        self.glaze.begin(command_buffer, &self.targets);
+    }
+
+    pub fn endGlaze(self: *const Frame, command_buffer: vk.CommandBuffer) void {
+        self.glaze.end(command_buffer, &self.targets);
+    }
+
     // After `endMain`, which leaves depth sampled; before `beginOutput`.
     pub fn recordFog(self: *const Frame, command_buffer: vk.CommandBuffer, frame: usize, constants: fog_pass.PushConstants) void {
-        self.fog.record(command_buffer, &self.frame_set, frame, &self.shadow, &self.targets, constants);
+        self.fog.record(command_buffer, &self.frame_set, frame, &self.shadow, &self.overhead, &self.targets, constants);
     }
 
     // Under enlargement the texels are resolved at the render extent first,

@@ -1,10 +1,14 @@
-// The 3D frame's one shadow map: the casters' depth seen from whichever light
-// shades the surfaces, the sun or the moon, baked only when the caller says the
-// view went stale, and read by the opaque pass through one hardware comparison.
+// A depth map of the casters seen through one orthographic view, baked only
+// when the caller says the view went stale. The 3D frame keeps two: the shadow
+// map, seen from whichever light shades the surfaces, the sun or the moon, and
+// read by the opaque pass through one hardware comparison; and the overhead
+// map, seen from straight above, which says how high the topmost surface is
+// over each point of the ground.
 //
-// Forward depth, cleared to one, nearest smallest; the comparison sampler
-// passes where the surface is no farther than what the map holds. Outside the
-// map the border is white, lit, which the shader also checks for.
+// Forward depth, cleared to one, nearest smallest. Binding 0 samples it
+// through a comparison, which passes where the surface is no farther than
+// what the map holds; outside the map the border is white, lit, which the
+// shader also checks for. Binding 1 reads the depth itself.
 //
 // Casters are drawn two-sided: a leaf or a wall seen edge-on from the light
 // shadows from both faces, and culling either face would let light through the
@@ -33,6 +37,7 @@ const uniforms = @import("uniforms.zig");
 const Allocator = std.mem.Allocator;
 
 pub const map_size: u32 = 2048;
+pub const overhead_map_size: u32 = 1024;
 
 // Of the depth slope across a texel, as the rasterizer applies it (Vulkan
 // specification, "Depth Bias"). A starting value; acne or detached shadows
@@ -49,6 +54,9 @@ pub const Shader = struct {
 
 pub const bindings = [_]descriptors.Binding{
     .{ .slot = 0, .name = "shadow_map", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // The vertex stage reads it too: a particle placed on the surface below
+    // it learns the height there before it is drawn.
+    .{ .slot = 1, .name = "depth", .kind = .combined_image_sampler, .stages = .{ .vertex_bit = true, .fragment_bit = true } },
 };
 const Sets = descriptors.Sets(&bindings);
 
@@ -76,8 +84,11 @@ pub const Bake = struct {
 pub const ShadowMap = struct {
     context: *const Context,
     allocator: Allocator,
+    // Texels along each side of the square map.
+    size: u32,
     map: image.Image,
     sampler: vk.Sampler,
+    depth_sampler: vk.Sampler,
     sets: Sets,
     layout: vk.PipelineLayout,
     pipelines: [variant_count * 2]vk.Pipeline,
@@ -91,10 +102,11 @@ pub const ShadowMap = struct {
         allocator: Allocator,
         shader: Shader,
         set_layouts: struct { frame: vk.DescriptorSetLayout, material_array: vk.DescriptorSetLayout, material_textures: vk.DescriptorSetLayout },
+        size: u32,
     ) InitError!ShadowMap {
         var map = try image.Image.init(context, memory_allocator, .{
-            .width = map_size,
-            .height = map_size,
+            .width = size,
+            .height = size,
             .format = try attachment.depthFormat(context),
             .usage = .{ .depth_stencil_attachment_bit = true, .sampled_bit = true },
             .kind = .depth,
@@ -120,19 +132,45 @@ pub const ShadowMap = struct {
         }, null);
         errdefer context.device.destroySampler(sampler, null);
 
+        // Nearest: a depth averaged across the edge of a roof is a height
+        // where nothing stands.
+        const depth_sampler = try context.device.createSampler(&.{
+            .mag_filter = .nearest,
+            .min_filter = .nearest,
+            .mipmap_mode = .nearest,
+            .address_mode_u = .clamp_to_edge,
+            .address_mode_v = .clamp_to_edge,
+            .address_mode_w = .clamp_to_edge,
+            .mip_lod_bias = 0,
+            .anisotropy_enable = .false,
+            .max_anisotropy = 1,
+            .compare_enable = .false,
+            .compare_op = .always,
+            .min_lod = 0,
+            .max_lod = 0,
+            .border_color = .float_opaque_white,
+            .unnormalized_coordinates = .false,
+        }, null);
+        errdefer context.device.destroySampler(depth_sampler, null);
+
         var sets = try Sets.init(context, allocator, 1);
         errdefer sets.deinit(context, allocator);
-        const info: vk.DescriptorImageInfo = .{ .sampler = sampler, .image_view = map.view, .image_layout = .shader_read_only_optimal };
-        context.device.updateDescriptorSets(&.{.{
+        const infos = [_]vk.DescriptorImageInfo{
+            .{ .sampler = sampler, .image_view = map.view, .image_layout = .shader_read_only_optimal },
+            .{ .sampler = depth_sampler, .image_view = map.view, .image_layout = .shader_read_only_optimal },
+        };
+        var writes: [infos.len]vk.WriteDescriptorSet = undefined;
+        for (&writes, &infos, 0..) |*write, *info, slot| write.* = .{
             .dst_set = sets.set(0),
-            .dst_binding = 0,
+            .dst_binding = @intCast(slot),
             .dst_array_element = 0,
             .descriptor_count = 1,
             .descriptor_type = .combined_image_sampler,
-            .p_image_info = @ptrCast(&info),
+            .p_image_info = @ptrCast(info),
             .p_buffer_info = &no_buffers,
             .p_texel_buffer_view = &no_texel_buffers,
-        }}, null);
+        };
+        context.device.updateDescriptorSets(&writes, null);
 
         const layout = try pipeline.createLayout(context, .{
             .descriptor_sets = &.{ set_layouts.frame, set_layouts.material_array, set_layouts.material_textures },
@@ -176,8 +214,10 @@ pub const ShadowMap = struct {
         return .{
             .context = context,
             .allocator = allocator,
+            .size = size,
             .map = map,
             .sampler = sampler,
+            .depth_sampler = depth_sampler,
             .sets = sets,
             .layout = layout,
             .pipelines = pipelines,
@@ -189,6 +229,7 @@ pub const ShadowMap = struct {
         for (self.pipelines) |each| device.destroyPipeline(each, null);
         device.destroyPipelineLayout(self.layout, null);
         self.sets.deinit(self.context, self.allocator);
+        device.destroySampler(self.depth_sampler, null);
         device.destroySampler(self.sampler, null);
         self.map.deinit();
         self.* = undefined;
@@ -210,7 +251,7 @@ pub const ShadowMap = struct {
         const opening = old_shadow.beginBarriers(self.map.handle, 0, 1);
         device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = opening.len, .p_image_memory_barriers = &opening });
 
-        const extent: vk.Extent2D = .{ .width = map_size, .height = map_size };
+        const extent: vk.Extent2D = .{ .width = self.size, .height = self.size };
         const depth = old_shadow.depthAttachment(self.map.view);
         device.cmdBeginRendering(command_buffer, &.{
             .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
