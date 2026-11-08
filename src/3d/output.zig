@@ -77,6 +77,14 @@ const OutputPalette = struct {
     // colours differ on them by hundredths and on L by tenths, so at one the
     // match is close to lightness alone; above one hue weighs more.
     chroma_weight: f32 = 1,
+    // How near the boundary between its two nearest palette colours a colour
+    // has to be for the ordered pattern to mix them, from zero, which always
+    // takes the nearer, to one half, which mixes everywhere: the share of the
+    // way between the two, either side of the midpoint. A light changing
+    // over seconds then moves a face from one colour to the next by the
+    // pattern filling in, where taking the nearer would turn the whole face
+    // over at one frame.
+    dither: f32 = 0,
 };
 
 // Where noise laid on the texels starts. Under enlargement an offset that
@@ -298,6 +306,7 @@ pub const Output = struct {
         if (palette) |mapped| {
             if (mapped.count == 0 or mapped.count > palette_capacity) return error.InvalidPalette;
             if (!(mapped.chroma_weight > 0 and mapped.chroma_weight < std.math.inf(f32))) return error.InvalidPalette;
+            if (!(mapped.dither >= 0 and mapped.dither <= 0.5)) return error.InvalidPalette;
         }
         for (pattern.offset) |lane| {
             if (!std.math.isFinite(lane)) return error.InvalidPattern;
@@ -317,7 +326,7 @@ pub const Output = struct {
                 @floatFromInt(mapped.count),
                 mapped.chroma_weight,
                 if (mapped.fog) 1 else 0,
-                0,
+                mapped.dither,
             } else .{ 0, 1, 0, 0 },
             .pattern = .{ pattern.offset[0], pattern.offset[1], 0, 0 },
         };

@@ -72,11 +72,15 @@ test "output palette packs its count and chroma weight, and refuses what it cann
     try testing.expectEqualSlices(f32, &.{ 32, 4, 0, 0 }, &constants.palette);
     const with_fog = try Output.pushConstants(1, .{}, null, .{ .count = 32, .chroma_weight = 4, .fog = true }, .{});
     try testing.expectEqualSlices(f32, &.{ 32, 4, 1, 0 }, &with_fog.palette);
+    const dithered = try Output.pushConstants(1, .{}, null, .{ .count = 32, .chroma_weight = 4, .dither = 0.15 }, .{});
+    try testing.expectEqualSlices(f32, &.{ 32, 4, 0, 0.15 }, &dithered.palette);
 
     for ([_]u32{ 0, gpu.Frame3D.palette_capacity + 1 }) |count|
         try testing.expectError(error.InvalidPalette, Output.pushConstants(1, .{}, null, .{ .count = count }, .{}));
     for ([_]f32{ 0, -1, std.math.nan(f32), std.math.inf(f32) }) |weight|
         try testing.expectError(error.InvalidPalette, Output.pushConstants(1, .{}, null, .{ .count = 8, .chroma_weight = weight }, .{}));
+    for ([_]f32{ -0.01, 0.51, std.math.nan(f32) }) |dither|
+        try testing.expectError(error.InvalidPalette, Output.pushConstants(1, .{}, null, .{ .count = 8, .dither = dither }, .{}));
 }
 
 test "output pattern packs its offset and refuses one that is not finite" {
