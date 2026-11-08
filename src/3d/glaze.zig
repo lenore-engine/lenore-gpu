@@ -8,6 +8,9 @@
 // No depth attachment: the main pass has left its depth sampled for the fog
 // and the output, and an attachment would need it in another layout. A draw
 // tests itself against the depth this pass's set holds, in its fragment stage.
+// The set holds the colour too, as the main pass left it, before the palette:
+// nothing writes it while the glaze is drawn, so a draw may read the picture
+// under it, as water reads what it mirrors.
 //
 // Draws use `pipeline.Mode.overlay` against `targets.glaze_format`: light
 // already multiplied by coverage, with the coverage in the second output, so
@@ -26,6 +29,8 @@ const Allocator = std.mem.Allocator;
 pub const bindings = [_]descriptors.Binding{
     // The frame's depth, reversed, at the render extent.
     .{ .slot = 0, .name = "depth", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // The colour, at the render extent.
+    .{ .slot = 1, .name = "colour", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 const Sets = descriptors.Sets(&bindings);
 
@@ -61,17 +66,22 @@ pub const Glaze = struct {
 
     // After a drained resize, before recording against the replacement targets.
     pub fn rebind(self: *Glaze, targets: *const Targets) void {
-        const info: vk.DescriptorImageInfo = .{ .sampler = self.sampler, .image_view = targets.depth.view, .image_layout = scene_pass.sampled_layout };
-        self.context.device.updateDescriptorSets(&.{.{
+        const infos = [_]vk.DescriptorImageInfo{
+            .{ .sampler = self.sampler, .image_view = targets.depth.view, .image_layout = scene_pass.sampled_layout },
+            .{ .sampler = self.sampler, .image_view = targets.colour.view, .image_layout = scene_pass.sampled_layout },
+        };
+        var writes: [bindings.len]vk.WriteDescriptorSet = undefined;
+        for (&writes, bindings, &infos) |*write, binding, *info| write.* = .{
             .dst_set = self.sets.set(0),
-            .dst_binding = bindings[0].slot,
+            .dst_binding = binding.slot,
             .dst_array_element = 0,
             .descriptor_count = 1,
             .descriptor_type = .combined_image_sampler,
-            .p_image_info = @ptrCast(&info),
+            .p_image_info = @ptrCast(info),
             .p_buffer_info = &.{},
             .p_texel_buffer_view = &.{},
-        }}, null);
+        };
+        self.context.device.updateDescriptorSets(&writes, null);
     }
 
     pub fn set(self: *const Glaze) vk.DescriptorSet {
