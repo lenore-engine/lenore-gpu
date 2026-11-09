@@ -28,7 +28,7 @@ pub const Joint = frame_set.Joint;
 pub const fog_volume_rows = 16 * 6;
 
 // The light block's rows the application fills for its own shaders.
-pub const application_rows = 8;
+pub const application_rows = 16;
 
 pub const Camera = extern struct {
     // Row vectors, as zmath stores a `Mat`; nothing transposes.
