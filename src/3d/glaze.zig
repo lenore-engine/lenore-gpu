@@ -10,7 +10,9 @@
 // tests itself against the depth this pass's set holds, in its fragment stage.
 // The set holds the colour too, as the main pass left it, before the output:
 // nothing writes it while the glaze is drawn, so a draw may read the picture
-// under it, as water reads what it mirrors.
+// under it, as water reads what it mirrors. The style target beside it says
+// what the style holds back from the picture until the output, so a draw that
+// mirrors the picture can do the same.
 //
 // And it holds the fog, which is recorded before the glaze for this. The
 // output lays the whole fog over the surfaces and the glaze over that, so a
@@ -39,6 +41,8 @@ pub const bindings = [_]descriptors.Binding{
     .{ .slot = 1, .name = "colour", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     // The fog's light and transmittance, at the fog extent.
     .{ .slot = 2, .name = "fog", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // The style target, at the render extent.
+    .{ .slot = 3, .name = "style", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 const Sets = descriptors.Sets(&bindings);
 
@@ -78,6 +82,7 @@ pub const Glaze = struct {
             .{ .sampler = self.sampler, .image_view = targets.depth.view, .image_layout = scene_pass.sampled_layout },
             .{ .sampler = self.sampler, .image_view = targets.colour.view, .image_layout = scene_pass.sampled_layout },
             .{ .sampler = self.sampler, .image_view = targets.fog.view, .image_layout = .shader_read_only_optimal },
+            .{ .sampler = self.sampler, .image_view = targets.style.view, .image_layout = .shader_read_only_optimal },
         };
         var writes: [bindings.len]vk.WriteDescriptorSet = undefined;
         for (&writes, bindings, &infos) |*write, binding, *info| write.* = .{
