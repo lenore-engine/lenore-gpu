@@ -2,8 +2,9 @@
 // order a frame records them.
 //
 //   update        the slot's camera, instances, joints and light
-//   recordShadow  the map, when the caller's staleness policy asks for a bake
-//   recordOverhead  the overhead map, likewise
+//   recordShadow  the map, when the caller's staleness policy asks for a bake,
+//                 or recordShadowMoving when only the moving casters moved
+//   recordOverhead  the overhead map, likewise (recordOverheadMoving)
 //   recordMain    opaque, then the sky at the far plane, then what blends;
 //                 the application's draws; endMain
 //   recordFog     the fog volumes' light and transmittance over the depth
@@ -170,10 +171,17 @@ pub const Frame = struct {
         self.shadow.record(command_buffer, &self.frame_set, frame, &self.materials, batches, bake);
     }
 
+    // The moving casters among `batches` over the still ones the last
+    // `recordShadow` drew, through its view: for a frame where only they
+    // moved.
+    pub fn recordShadowMoving(self: *Frame, command_buffer: vk.CommandBuffer, frame: usize, batches: []const renderer.RecordBatch) void {
+        self.shadow.recordMoving(command_buffer, &self.frame_set, frame, &self.materials, batches);
+    }
+
     // Whether a bake has been recorded: until then the light's `toward.w`
     // must be zero, or a surface would compare against an uncleared map.
     pub fn shadowReady(self: *const Frame) bool {
-        return self.shadow.baked;
+        return self.shadow.still_bake != null;
     }
 
     // `bake.view_projection` looks straight down over the casters.
@@ -181,9 +189,14 @@ pub const Frame = struct {
         self.overhead.record(command_buffer, &self.frame_set, frame, &self.materials, batches, bake);
     }
 
+    // As `recordShadowMoving`, for the overhead map.
+    pub fn recordOverheadMoving(self: *Frame, command_buffer: vk.CommandBuffer, frame: usize, batches: []const renderer.RecordBatch) void {
+        self.overhead.recordMoving(command_buffer, &self.frame_set, frame, &self.materials, batches);
+    }
+
     // As `shadowReady`, for the light's `overhead.w`.
     pub fn overheadReady(self: *const Frame) bool {
-        return self.overhead.baked;
+        return self.overhead.still_bake != null;
     }
 
     // `batches` in the world's order: solid and masked are drawn where they

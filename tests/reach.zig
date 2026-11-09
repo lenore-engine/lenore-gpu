@@ -245,8 +245,10 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Frame3D.Frame.clearMaterials;
     _ = &gpu.Frame3D.Frame.update;
     _ = &gpu.Frame3D.Frame.recordShadow;
+    _ = &gpu.Frame3D.Frame.recordShadowMoving;
     _ = &gpu.Frame3D.Frame.shadowReady;
     _ = &gpu.Frame3D.Frame.recordOverhead;
+    _ = &gpu.Frame3D.Frame.recordOverheadMoving;
     _ = &gpu.Frame3D.Frame.beginGlaze;
     _ = &gpu.Frame3D.Frame.endGlaze;
     _ = &gpu.Frame3D.Glaze.set;

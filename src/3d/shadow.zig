@@ -10,6 +10,12 @@
 // what the map holds; outside the map the border is white, lit, which the
 // shader also checks for. Binding 1 reads the depth itself.
 //
+// The casters that do not move are kept in an image of their own, drawn only
+// when the view goes stale or the world's geometry changes; a bake while only
+// a prop or a skinned figure moves copies that image into the map and draws
+// the moving casters (`RecordBatch.moves`) over it. A walking hero would
+// otherwise redraw the whole level into both maps every frame.
+//
 // Casters are drawn two-sided: a leaf or a wall seen edge-on from the light
 // shadows from both faces, and culling either face would let light through the
 // back of a closed mesh standing on its open side.
@@ -86,15 +92,22 @@ pub const ShadowMap = struct {
     allocator: Allocator,
     // Texels along each side of the square map.
     size: u32,
+    // The still casters with the moving ones drawn over them, which is what
+    // the sets sample.
     map: image.Image,
+    // The still casters alone, as the last whole bake drew them. Left as the
+    // source of the copy that starts every bake.
+    still: image.Image,
+    // The view the last whole bake drew through, which a bake of the moving
+    // casters draws through too, or null before the first. Until then nothing
+    // may sample the map as a shadow and the opaque pass is told to treat
+    // every surface as lit.
+    still_bake: ?Bake = null,
     sampler: vk.Sampler,
     depth_sampler: vk.Sampler,
     sets: Sets,
     layout: vk.PipelineLayout,
     pipelines: [variant_count * 2]vk.Pipeline,
-    // Whether the map holds a bake: until the first, nothing may sample it as
-    // a shadow and the opaque pass is told to treat every surface as lit.
-    baked: bool = false,
 
     pub fn init(
         context: *const Context,
@@ -104,14 +117,23 @@ pub const ShadowMap = struct {
         set_layouts: struct { frame: vk.DescriptorSetLayout, material_array: vk.DescriptorSetLayout, material_textures: vk.DescriptorSetLayout },
         size: u32,
     ) InitError!ShadowMap {
+        const format = try depthFormat(context);
         var map = try image.Image.init(context, memory_allocator, .{
             .width = size,
             .height = size,
-            .format = try attachment.depthFormat(context),
-            .usage = .{ .depth_stencil_attachment_bit = true, .sampled_bit = true },
+            .format = format,
+            .usage = .{ .depth_stencil_attachment_bit = true, .sampled_bit = true, .transfer_dst_bit = true },
             .kind = .depth,
         });
         errdefer map.deinit();
+        var still = try image.Image.init(context, memory_allocator, .{
+            .width = size,
+            .height = size,
+            .format = format,
+            .usage = .{ .depth_stencil_attachment_bit = true, .transfer_src_bit = true },
+            .kind = .depth,
+        });
+        errdefer still.deinit();
 
         const sampler = try context.device.createSampler(&.{
             .mag_filter = .linear,
@@ -216,6 +238,7 @@ pub const ShadowMap = struct {
             .allocator = allocator,
             .size = size,
             .map = map,
+            .still = still,
             .sampler = sampler,
             .depth_sampler = depth_sampler,
             .sets = sets,
@@ -231,13 +254,16 @@ pub const ShadowMap = struct {
         self.sets.deinit(self.context, self.allocator);
         device.destroySampler(self.depth_sampler, null);
         device.destroySampler(self.sampler, null);
+        self.still.deinit();
         self.map.deinit();
         self.* = undefined;
     }
 
-    // Bakes the casters among `batches` through `bake.view_projection`. Outside
-    // any rendering; leaves the map ready for the fragment stage to sample.
-    // Every batch's material must have been written to `material_sets`.
+    // Bakes the casters among `batches` through `bake.view_projection`: the
+    // still ones into their own image, then the map as `recordMoving` makes
+    // it. Outside any rendering; leaves the map ready for the vertex and
+    // fragment stages to sample. Every batch's material must have been
+    // written to `material_sets`.
     pub fn record(
         self: *ShadowMap,
         command_buffer: vk.CommandBuffer,
@@ -248,11 +274,122 @@ pub const ShadowMap = struct {
         bake: Bake,
     ) void {
         const device = self.context.device;
-        const opening = old_shadow.beginBarriers(self.map.handle, 0, 1);
+        // The last bake's copy read it; what it held is replaced.
+        const opening = [_]vk.ImageMemoryBarrier2{.{
+            .src_stage_mask = .{ .copy_bit = true },
+            .src_access_mask = .{},
+            .dst_stage_mask = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
+            .dst_access_mask = .{ .depth_stencil_attachment_write_bit = true },
+            .old_layout = .undefined,
+            .new_layout = .depth_attachment_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = self.still.handle,
+            .subresource_range = depth_range,
+        }};
         device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = opening.len, .p_image_memory_barriers = &opening });
+        self.drawCasters(command_buffer, self.still.view, .clear, frames, frame, material_sets, batches, bake, false);
+        const closing = [_]vk.ImageMemoryBarrier2{.{
+            .src_stage_mask = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
+            .src_access_mask = .{ .depth_stencil_attachment_write_bit = true },
+            .dst_stage_mask = .{ .copy_bit = true },
+            .dst_access_mask = .{ .transfer_read_bit = true },
+            .old_layout = .depth_attachment_optimal,
+            .new_layout = .transfer_src_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = self.still.handle,
+            .subresource_range = depth_range,
+        }};
+        device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = closing.len, .p_image_memory_barriers = &closing });
+        self.still_bake = bake;
+        self.recordMoving(command_buffer, frames, frame, material_sets, batches);
+    }
 
+    // Bakes the map again with the still casters as the last whole bake left
+    // them and the moving ones among `batches` where they are now, through
+    // that bake's view. For a frame where only those moved; before any whole
+    // bake, nothing. As `record` otherwise.
+    pub fn recordMoving(
+        self: *ShadowMap,
+        command_buffer: vk.CommandBuffer,
+        frames: *const frame_set.FrameSet,
+        frame: usize,
+        material_sets: *const materials.Materials,
+        batches: []const renderer.RecordBatch,
+    ) void {
+        const bake = self.still_bake orelse return;
+        const device = self.context.device;
+        // The last frame's passes read it, binding 1 from the vertex stage as
+        // well; the copy replaces all of it.
+        const opening = [_]vk.ImageMemoryBarrier2{.{
+            .src_stage_mask = .{ .vertex_shader_bit = true, .fragment_shader_bit = true },
+            .src_access_mask = .{},
+            .dst_stage_mask = .{ .copy_bit = true },
+            .dst_access_mask = .{ .transfer_write_bit = true },
+            .old_layout = .undefined,
+            .new_layout = .transfer_dst_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = self.map.handle,
+            .subresource_range = depth_range,
+        }};
+        device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = opening.len, .p_image_memory_barriers = &opening });
+        const whole: vk.ImageSubresourceLayers = .{ .aspect_mask = .{ .depth_bit = true }, .mip_level = 0, .base_array_layer = 0, .layer_count = 1 };
+        device.cmdCopyImage(command_buffer, self.still.handle, .transfer_src_optimal, self.map.handle, .transfer_dst_optimal, &.{.{
+            .src_subresource = whole,
+            .src_offset = .{ .x = 0, .y = 0, .z = 0 },
+            .dst_subresource = whole,
+            .dst_offset = .{ .x = 0, .y = 0, .z = 0 },
+            .extent = .{ .width = self.size, .height = self.size, .depth = 1 },
+        }});
+        const copied = [_]vk.ImageMemoryBarrier2{.{
+            .src_stage_mask = .{ .copy_bit = true },
+            .src_access_mask = .{ .transfer_write_bit = true },
+            .dst_stage_mask = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
+            .dst_access_mask = .{ .depth_stencil_attachment_read_bit = true, .depth_stencil_attachment_write_bit = true },
+            .old_layout = .transfer_dst_optimal,
+            .new_layout = .depth_attachment_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = self.map.handle,
+            .subresource_range = depth_range,
+        }};
+        device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = copied.len, .p_image_memory_barriers = &copied });
+        self.drawCasters(command_buffer, self.map.view, .load, frames, frame, material_sets, batches, bake, true);
+        const closing = [_]vk.ImageMemoryBarrier2{.{
+            .src_stage_mask = .{ .early_fragment_tests_bit = true, .late_fragment_tests_bit = true },
+            .src_access_mask = .{ .depth_stencil_attachment_write_bit = true },
+            .dst_stage_mask = .{ .vertex_shader_bit = true, .fragment_shader_bit = true },
+            .dst_access_mask = .{ .shader_sampled_read_bit = true },
+            .old_layout = .depth_attachment_optimal,
+            .new_layout = .shader_read_only_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = self.map.handle,
+            .subresource_range = depth_range,
+        }};
+        device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = closing.len, .p_image_memory_barriers = &closing });
+    }
+
+    // One rendering into `view`, already a depth attachment, of the casters
+    // among `batches` whose `moves` is `moving`.
+    fn drawCasters(
+        self: *const ShadowMap,
+        command_buffer: vk.CommandBuffer,
+        view: vk.ImageView,
+        load_op: vk.AttachmentLoadOp,
+        frames: *const frame_set.FrameSet,
+        frame: usize,
+        material_sets: *const materials.Materials,
+        batches: []const renderer.RecordBatch,
+        bake: Bake,
+        moving: bool,
+    ) void {
+        const device = self.context.device;
         const extent: vk.Extent2D = .{ .width = self.size, .height = self.size };
-        const depth = old_shadow.depthAttachment(self.map.view);
+        var depth = old_shadow.depthAttachment(view);
+        depth.load_op = load_op;
         device.cmdBeginRendering(command_buffer, &.{
             .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .layer_count = 1,
@@ -271,7 +408,7 @@ pub const ShadowMap = struct {
         var last_pipeline: ?vk.Pipeline = null;
         var last_material: ?u32 = null;
         for (batches) |batch| {
-            if (!batch.casts) continue;
+            if (!batch.casts or batch.moves != moving) continue;
             // Blended surfaces cast nothing: what they would cast depends on
             // how much light they let through, which one depth cannot say.
             const mode = material_sets.mode(batch.material_index) orelse continue;
@@ -289,11 +426,7 @@ pub const ShadowMap = struct {
             batch.mesh.bind(self.context, command_buffer, renderer.batchVertexSource(batch));
             draw(self.context, command_buffer, batch);
         }
-
         device.cmdEndRendering(command_buffer);
-        const closing = old_shadow.endBarriers(self.map.handle, 0, 1);
-        device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = closing.len, .p_image_memory_barriers = &closing });
-        self.baked = true;
     }
 
     pub fn set(self: *const ShadowMap) vk.DescriptorSet {
@@ -304,6 +437,20 @@ pub const ShadowMap = struct {
         return self.sets.layout;
     }
 };
+
+// Sixteen bits where the device takes them for everything a map is used for,
+// which halves what the bakes write, the copy moves and every lookup reads.
+// Enough: the comparison is biased by about a texel
+// (`FrameZeroLook.shadow_depth_bias_texels`), and a frame fit's depth range is
+// as long as the map is wide (`SunShadowFit.compute`), so a texel of the
+// shadow map is 1/2048 of the range, some thirty steps of 1/65535. The
+// camera's depth format otherwise.
+fn depthFormat(context: *const Context) attachment.FormatError!vk.Format {
+    const features = attachment.formatFeatures(context, .d16_unorm);
+    if (features.depth_stencil_attachment_bit and features.sampled_image_bit and features.sampled_image_filter_linear_bit and
+        features.transfer_src_bit and features.transfer_dst_bit) return .d16_unorm;
+    return attachment.depthFormat(context);
+}
 
 // One batch's draws: the whole mesh, or each of its ranges.
 pub fn draw(context: *const Context, command_buffer: vk.CommandBuffer, batch: renderer.RecordBatch) void {
@@ -328,3 +475,11 @@ pub fn draw(context: *const Context, command_buffer: vk.CommandBuffer, batch: re
 const no_buffers = [_]vk.DescriptorBufferInfo{};
 const no_texel_buffers = [_]vk.BufferView{};
 const no_colour_attachments = [_]vk.RenderingAttachmentInfo{};
+
+const depth_range: vk.ImageSubresourceRange = .{
+    .aspect_mask = .{ .depth_bit = true },
+    .base_mip_level = 0,
+    .level_count = 1,
+    .base_array_layer = 0,
+    .layer_count = 1,
+};

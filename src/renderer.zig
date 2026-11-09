@@ -736,6 +736,11 @@ pub const RecordBatch = struct {
     // caster runs already leave such a batch out; a local bake reads every
     // batch and skips it by this.
     casts: bool = true,
+    // Whether any of its draws can change shape or place from one frame to the
+    // next: a prop, a skinned or morphed mesh, a node under an animator. The
+    // 3D frame's bakes keep the others in a cache and draw only these again
+    // while the scene moves (`3d/shadow.zig`).
+    moves: bool = false,
     // Replaces binding zero, for a draw whose vertices a prepass produced. Null
     // is the mesh's own buffer. Every other stream still comes from the mesh:
     // the substitute has the same layout, so the pipeline is unchanged.
