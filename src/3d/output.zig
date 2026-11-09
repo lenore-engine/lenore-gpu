@@ -12,7 +12,9 @@ const res = @import("lenore-resources");
 const Allocator = std.mem.Allocator;
 const bindings = [_]descriptors.Binding{
     .{ .slot = 0, .name = "hdr", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
-    .{ .slot = 1, .name = "palette", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // The style's own texture (`setTexture`), what its composition reads
+    // beside the frame: a palette, a colour table.
+    .{ .slot = 1, .name = "texture", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     .{ .slot = 2, .name = "fog", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     .{ .slot = 3, .name = "resolved", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     // Read texel by texel, to bring the half-extent fog back to the colour's
@@ -23,20 +25,20 @@ const bindings = [_]descriptors.Binding{
     .{ .slot = 6, .name = "style", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 const Sets = descriptors.Sets(&bindings);
+// The rows a style's composition reads as they are (`compose.slang`).
+pub const compose_rows = 4;
+
 const OutputPushConstants = extern struct {
-    exposure: f32,
-    vibrance: f32,
-    saturation: f32,
-    contrast: f32,
+    // x the exposure; yzw not read.
+    exposure: [4]f32,
     // Output pixels per texel, the margin in texels, then the shift in texels,
     // x right and y down. A zero scale stretches the target over the image.
     pixel: [4]f32,
-    // x the palette's colours, zero leaving the colour as it is; y what the
-    // chroma axes are scaled by before distances are taken; z one when the
-    // fog's colour is mapped too. w not read.
-    palette: [4]f32,
     // xy where patterns laid on the texels start, in texels. zw not read.
     pattern: [4]f32,
+    // The style's, packed by the application; nothing of the engine's reads
+    // them.
+    compose: [compose_rows][4]f32,
 };
 const push_range: vk.PushConstantRange = .{
     .stage_flags = .{ .fragment_bit = true },
@@ -51,14 +53,6 @@ pub const Shader = struct {
     resolve_entry: [*:0]const u8,
 };
 
-// Applied to the display-encoded colour after the tone map; ones leave it
-// unchanged.
-const OutputGrade = struct {
-    vibrance: f32 = 1,
-    saturation: f32 = 1,
-    contrast: f32 = 1,
-};
-
 // The colour target enlarged by whole pixels and sampled by nearest texel.
 // `margin` texels on every side of the target are drawn but kept off the
 // image, so a shift of up to that much never reads past an edge.
@@ -68,41 +62,14 @@ const OutputPixel = struct {
     shift: [2]f32,
 };
 
-// The surfaces' display colour mapped onto the first `count` colours of the
-// bound palette (`lenore-scene`'s `palette.Texels`), nearest in OKLab. The
-// fog is laid over the mapped colour afterwards with its opacity untouched;
-// with `fog` its colour is mapped on its own first, so its light and shade
-// come out in the palette's flat tones while the veil stays smooth.
-const OutputPalette = struct {
-    count: u32,
-    fog: bool = false,
-    // What OKLab's a and b are scaled by before distances are taken. Muted
-    // colours differ on them by hundredths and on L by tenths, so at one the
-    // match is close to lightness alone; above one hue weighs more.
-    chroma_weight: f32 = 1,
-    // How near the boundary between its two nearest palette colours a colour
-    // has to be for the ordered pattern to mix them, from zero, which always
-    // takes the nearer, to one half, which mixes everywhere: the share of the
-    // way between the two, either side of the midpoint. A light changing
-    // over seconds then moves a face from one colour to the next by the
-    // pattern filling in, where taking the nearer would turn the whole face
-    // over at one frame.
-    dither: f32 = 0,
-};
-
 // Where noise laid on the texels starts. Under enlargement an offset that
 // follows the camera keeps it on the world rather than on the screen.
 const OutputPattern = struct {
     offset: [2]f32 = .{ 0, 0 },
 };
 
-// The palette's width in texels, and so the most colours it holds. The same
-// number as `lenore-scene`'s `palette.capacity`, which packs the texels; the
-// engine, which names both modules, asserts that they agree.
-pub const palette_capacity = 64;
-
-// How the palette is read: one texel at a time, at its centre.
-pub const palette_sampler: res.SamplerConfig = .{
+// How the style's texture is read: one texel at a time, at its centre.
+pub const texture_sampler: res.SamplerConfig = .{
     .mag_filter = .nearest,
     .min_filter = .nearest,
     .mipmap_mode = .nearest,
@@ -124,9 +91,7 @@ pub const Output = struct {
 
     pub const Target = post.Target;
     pub const PushConstants = OutputPushConstants;
-    pub const Grade = OutputGrade;
     pub const Pixel = OutputPixel;
-    pub const Palette = OutputPalette;
     pub const Pattern = OutputPattern;
     pub const InitError = descriptors.InitError || pipeline.CreateError;
 
@@ -270,10 +235,9 @@ pub const Output = struct {
     }
 
     // Before the first recording, and again only once the readers of the
-    // previous palette have finished. A palette is read only while the push
-    // constants name colours in it, but the binding is declared either way.
-    pub fn setPalette(self: *const Output, palette: Bound) void {
-        self.write(bindings[1].slot, palette.view, palette.sampler);
+    // previous texture have finished.
+    pub fn setTexture(self: *const Output, texture: Bound) void {
+        self.write(bindings[1].slot, texture.view, texture.sampler);
     }
 
     fn write(self: *const Output, slot: u32, view: vk.ImageView, sampler: vk.Sampler) void {
@@ -293,47 +257,35 @@ pub const Output = struct {
     // Resolve look data before opening the frame's rendering scopes.
     pub fn pushConstants(
         exposure: f32,
-        grade: Grade,
         pixel: ?Pixel,
-        palette: ?Palette,
         pattern: Pattern,
-    ) error{ InvalidExposure, InvalidGrade, InvalidPixel, InvalidPalette, InvalidPattern }!PushConstants {
+        compose: [compose_rows][4]f32,
+    ) error{ InvalidExposure, InvalidPixel, InvalidPattern, InvalidCompose }!PushConstants {
         if (!std.math.isFinite(exposure) or exposure < 0) return error.InvalidExposure;
-        inline for (.{ grade.vibrance, grade.saturation, grade.contrast }) |value| {
-            if (!std.math.isFinite(value) or value < 0) return error.InvalidGrade;
-        }
         if (pixel) |enlarge| {
             if (enlarge.scale == 0) return error.InvalidPixel;
             for (enlarge.shift) |lane| {
                 if (!(@abs(lane) <= @as(f32, @floatFromInt(enlarge.margin)))) return error.InvalidPixel;
             }
         }
-        if (palette) |mapped| {
-            if (mapped.count == 0 or mapped.count > palette_capacity) return error.InvalidPalette;
-            if (!(mapped.chroma_weight > 0 and mapped.chroma_weight < std.math.inf(f32))) return error.InvalidPalette;
-            if (!(mapped.dither >= 0 and mapped.dither <= 0.5)) return error.InvalidPalette;
-        }
         for (pattern.offset) |lane| {
             if (!std.math.isFinite(lane)) return error.InvalidPattern;
         }
+        for (compose) |row| {
+            for (row) |lane| {
+                if (!std.math.isFinite(lane)) return error.InvalidCompose;
+            }
+        }
         return .{
-            .exposure = exposure,
-            .vibrance = grade.vibrance,
-            .saturation = grade.saturation,
-            .contrast = grade.contrast,
+            .exposure = .{ exposure, 0, 0, 0 },
             .pixel = if (pixel) |enlarge| .{
                 @floatFromInt(enlarge.scale),
                 @floatFromInt(enlarge.margin),
                 enlarge.shift[0],
                 enlarge.shift[1],
             } else @splat(0),
-            .palette = if (palette) |mapped| .{
-                @floatFromInt(mapped.count),
-                mapped.chroma_weight,
-                if (mapped.fog) 1 else 0,
-                mapped.dither,
-            } else .{ 0, 1, 0, 0 },
             .pattern = .{ pattern.offset[0], pattern.offset[1], 0, 0 },
+            .compose = compose,
         };
     }
 

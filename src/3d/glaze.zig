@@ -1,14 +1,14 @@
 // The glaze: the application's translucent draws laid over the finished
 // picture, rain, sparks, a spell's light. They are drawn into a target of their
-// own after the main pass, and the output pass lays it over the surfaces after
-// the palette has mapped them and the fog has been laid on, so a translucent
-// draw blends smoothly with what is under it instead of being taken to the
-// nearest palette colour along with the surfaces.
+// own after the main pass, and the output's composition lays it over the
+// surfaces once they are composed, so a translucent draw blends smoothly with
+// what is under it instead of being taken along with the surfaces by what the
+// style does to them, a palette.
 //
 // No depth attachment: the main pass has left its depth sampled for the fog
 // and the output, and an attachment would need it in another layout. A draw
 // tests itself against the depth this pass's set holds, in its fragment stage.
-// The set holds the colour too, as the main pass left it, before the palette:
+// The set holds the colour too, as the main pass left it, before the output:
 // nothing writes it while the glaze is drawn, so a draw may read the picture
 // under it, as water reads what it mirrors.
 //
