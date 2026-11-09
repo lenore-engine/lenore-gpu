@@ -107,10 +107,9 @@ pub const Light = extern struct {
     // rgb the air's transmittance straight up, which the stars dim by along
     // their air mass; w what they are multiplied by, zero drawing none.
     star_air: [4]f32 align(16),
-    // x the bands the direct light is cut into, zero or one leaving it
-    // smooth; y the width of the dithered step between two bands, in texels,
-    // zero leaving it hard; zw where the ordered pattern starts, in texels.
-    toon: [4]f32 align(16),
+    // xy where the ordered pattern starts, in texels, so a pattern laid on the
+    // texels stays on the world as the view pans; zw not read.
+    pattern: [4]f32 align(16),
     // World space to the overhead map's clip space, published with its bake
     // as the shadow's matrix is with its own.
     overhead_view_projection: Mat4 align(16),
