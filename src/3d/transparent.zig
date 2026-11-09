@@ -27,8 +27,8 @@ pub const Transparent = struct {
         context: *const Context,
         shader: opaque_pass.Shader,
         surfaces: *const opaque_pass.Opaque,
-        colour_format: vk.Format,
-        depth_format: vk.Format,
+        // The main rendering's (`Targets.mainFormats`).
+        formats: pipeline.Formats,
     ) pipeline.CreateError!Transparent {
         const module = try pipeline.createModule(context, shader.spirv);
         defer context.device.destroyShaderModule(module, null);
@@ -42,7 +42,7 @@ pub const Transparent = struct {
                 .mode = .blended,
                 .vertex_input = pipeline.vertexInput(streams),
                 .culling = .dynamic,
-                .formats = .{ .colour = colour_format, .depth = depth_format },
+                .formats = formats,
                 .layout = surfaces.layout,
                 .stages = .{
                     .vertex = .{ .module = module, .entry_point = shader.vertex_entry[variant] },

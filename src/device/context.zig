@@ -573,6 +573,12 @@ fn supportsRequiredFeatures(
         // alpha cannot scale the destination by three different amounts. The
         // second source output carries them, which is what this feature admits.
         core.dual_src_blend != .true or
+        // The 3D frame's style target is written by opaque surfaces alone, so
+        // a pipeline that blends or draws the background keeps it with a zero
+        // write mask beside a colour attachment it writes. Without this
+        // feature every attachment's blend state must be identical (Vulkan
+        // specification, VUID-VkPipelineColorBlendStateCreateInfo-pAttachments-00605).
+        core.independent_blend != .true or
         // A consumer that culls on its own records many draws of one pipeline
         // as one indirect call. Without this feature its draw count must be
         // 0 or 1 (Vulkan specification, VUID-vkCmdDrawIndirect-drawCount-02718).
@@ -681,6 +687,7 @@ fn createDevice(instance: Instance, candidate: DeviceCandidate) InstanceWrapper.
             .texture_compression_bc = .true,
             .shader_storage_image_extended_formats = .true,
             .dual_src_blend = .true,
+            .independent_blend = .true,
             .multi_draw_indirect = .true,
             .pipeline_statistics_query = if (candidate.pipeline_statistics) .true else .false,
             .shader_storage_image_read_without_format = if (candidate.storage_image_without_format) .true else .false,

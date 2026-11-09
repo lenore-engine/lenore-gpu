@@ -102,16 +102,15 @@ pub const Frame = struct {
             .material_textures = self.materials.textureLayout(),
         }, shadow.overhead_map_size);
         errdefer self.overhead.deinit();
-        const colour_format = self.targets.colourFormat();
-        const depth_format = self.targets.depthFormat();
+        const main_formats = self.targets.mainFormats();
         self.surfaces = try .init(context, config.shaders.surfaces, .{
             .frame = self.frame_set.layout(),
             .material_array = self.materials.arrayLayout(),
             .material_textures = self.materials.textureLayout(),
             .shadow = self.shadow.setLayout(),
-        }, colour_format, depth_format);
+        }, main_formats);
         errdefer self.surfaces.deinit();
-        self.transparent = try .init(context, config.shaders.surfaces, &self.surfaces, colour_format, depth_format);
+        self.transparent = try .init(context, config.shaders.surfaces, &self.surfaces, main_formats);
         errdefer self.transparent.deinit();
         self.sky = try .init(context, allocator, &self.frame_set, &self.targets, config.shaders.sky);
         errdefer self.sky.deinit(allocator);
@@ -189,7 +188,8 @@ pub const Frame = struct {
 
     // `batches` in the world's order: solid and masked are drawn where they
     // stand, blended ones in the order given. The rendering stays open after
-    // this for the application's own draws, which `endMain` closes.
+    // this for the application's own draws, which `endMain` closes; their
+    // pipelines declare `Targets.mainFormats`.
     pub fn recordMain(self: *Frame, command_buffer: vk.CommandBuffer, frame: usize, batches: []const renderer.RecordBatch) void {
         self.surfaces.begin(command_buffer, &self.targets);
         self.surfaces.record(command_buffer, &self.frame_set, frame, &self.materials, &self.shadow, batches);

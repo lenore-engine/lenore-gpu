@@ -1,5 +1,5 @@
-// The 3D frame's opaque pass: forward, colour and depth cleared and written in
-// one rendering, no prepass. Solid materials and masked ones (which discard
+// The 3D frame's opaque pass: forward, colour, the style target and depth
+// cleared and written in one rendering, no prepass. Solid materials and masked ones (which discard
 // below their cutoff) share the depth-writing pipeline state; blended ones are
 // left to the transparent pass.
 //
@@ -56,7 +56,8 @@ pub const Opaque = struct {
     layout: vk.PipelineLayout,
     pipelines: [variant_count * 2]vk.Pipeline,
 
-    pub fn init(context: *const Context, shader: Shader, set_layouts: SetLayouts, colour_format: vk.Format, depth_format: vk.Format) InitError!Opaque {
+    // `formats` the main rendering's (`Targets.mainFormats`).
+    pub fn init(context: *const Context, shader: Shader, set_layouts: SetLayouts, formats: pipeline.Formats) InitError!Opaque {
         const layout = try pipeline.createLayout(context, .{
             .descriptor_sets = &.{ set_layouts.frame, set_layouts.material_array, set_layouts.material_textures, set_layouts.shadow },
         });
@@ -75,7 +76,7 @@ pub const Opaque = struct {
                     .mode = .solid,
                     .vertex_input = pipeline.vertexInput(streams),
                     .culling = .dynamic,
-                    .formats = .{ .colour = colour_format, .depth = depth_format },
+                    .formats = formats,
                     .layout = layout,
                     .stages = .{
                         .vertex = .{ .module = module, .entry_point = shader.vertex_entry[variant] },
@@ -94,14 +95,35 @@ pub const Opaque = struct {
         self.* = undefined;
     }
 
-    // Opens the rendering over both targets, both cleared: colour to black,
-    // depth to the far plane, which reversed depth puts at zero.
+    // Opens the rendering over the targets, all cleared: colour to black, the
+    // style target to zero, depth to the far plane, which reversed depth puts
+    // at zero.
     pub fn begin(self: *const Opaque, command_buffer: vk.CommandBuffer, frame_targets: *const targets.Targets) void {
         const device = self.context.device;
         const target = targetOf(frame_targets);
-        const opening = scene_pass.beginBarriers(target);
+        const opening = scene_pass.beginBarriers(target) ++ [_]vk.ImageMemoryBarrier2{.{
+            // Last frame's output read it; its contents are replaced.
+            .src_stage_mask = .{ .fragment_shader_bit = true },
+            .src_access_mask = .{},
+            .dst_stage_mask = .{ .color_attachment_output_bit = true },
+            .dst_access_mask = .{ .color_attachment_write_bit = true },
+            .old_layout = .undefined,
+            .new_layout = .color_attachment_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = frame_targets.style.handle,
+            .subresource_range = colour_range,
+        }};
         device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = opening.len, .p_image_memory_barriers = &opening });
-        const colour = scene_pass.colourAttachment(target, .{});
+        const colours = [_]vk.RenderingAttachmentInfo{ scene_pass.colourAttachment(target, .{}), .{
+            .image_view = frame_targets.style.view,
+            .image_layout = .color_attachment_optimal,
+            .resolve_mode = .{},
+            .resolve_image_layout = .undefined,
+            .load_op = .clear,
+            .store_op = .store,
+            .clear_value = .{ .color = .{ .float_32 = .{ 0, 0, 0, 0 } } },
+        } };
         const depth: vk.RenderingAttachmentInfo = .{
             .image_view = frame_targets.depth.view,
             .image_layout = .depth_attachment_optimal,
@@ -115,8 +137,8 @@ pub const Opaque = struct {
             .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = frame_targets.extent },
             .layer_count = 1,
             .view_mask = 0,
-            .color_attachment_count = 1,
-            .p_color_attachments = @ptrCast(&colour),
+            .color_attachment_count = colours.len,
+            .p_color_attachments = &colours,
             .p_depth_attachment = &depth,
         });
         device.cmdSetViewport(command_buffer, 0, &.{scene_pass.viewport(frame_targets.extent)});
@@ -169,15 +191,34 @@ pub const Opaque = struct {
         }
     }
 
-    // Closes the rendering and leaves both targets for the fragment stage to
-    // read: the colour for the output pass, the depth for the application's
-    // after-main readers.
+    // Closes the rendering and leaves the targets for the fragment stage to
+    // read: the colour and the style target for the output pass, the depth
+    // for the application's after-main readers.
     pub fn end(self: *const Opaque, command_buffer: vk.CommandBuffer, frame_targets: *const targets.Targets) void {
         const device = self.context.device;
         device.cmdEndRendering(command_buffer);
-        const closing = scene_pass.endBarriers(targetOf(frame_targets));
+        const closing = scene_pass.endBarriers(targetOf(frame_targets)) ++ [_]vk.ImageMemoryBarrier2{.{
+            .src_stage_mask = .{ .color_attachment_output_bit = true },
+            .src_access_mask = .{ .color_attachment_write_bit = true },
+            .dst_stage_mask = .{ .fragment_shader_bit = true },
+            .dst_access_mask = .{ .shader_sampled_read_bit = true },
+            .old_layout = .color_attachment_optimal,
+            .new_layout = .shader_read_only_optimal,
+            .src_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .dst_queue_family_index = vk.QUEUE_FAMILY_IGNORED,
+            .image = frame_targets.style.handle,
+            .subresource_range = colour_range,
+        }};
         device.cmdPipelineBarrier2(command_buffer, &.{ .image_memory_barrier_count = closing.len, .p_image_memory_barriers = &closing });
     }
+};
+
+const colour_range: vk.ImageSubresourceRange = .{
+    .aspect_mask = .{ .color_bit = true },
+    .base_mip_level = 0,
+    .level_count = 1,
+    .base_array_layer = 0,
+    .layer_count = 1,
 };
 
 // The stage-6 pass's target description, whose barrier recipes this pass

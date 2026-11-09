@@ -204,6 +204,7 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Frame3D.Targets.deinit;
     _ = &gpu.Frame3D.Targets.resize;
     _ = &gpu.Frame3D.Targets.colourFormat;
+    _ = &gpu.Frame3D.Targets.mainFormats;
     _ = &gpu.Frame3D.Targets.depthFormat;
     _ = &gpu.Frame3D.FrameSet.init;
     _ = &gpu.Frame3D.FrameSet.deinit;

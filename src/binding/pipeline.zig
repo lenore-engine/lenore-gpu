@@ -94,6 +94,11 @@ pub const Formats = struct {
     // How many colour attachments of that format, all written alike: the
     // temporal resolve writes its picture and its history in one draw.
     colour_count: u32 = 1,
+    // One more colour attachment after those, of its own format, which only a
+    // `solid` primitive writes: every other mode leaves what is there. The 3D
+    // frame's style target is one (`3d/targets.zig`): what an opaque surface
+    // says of itself, which the sky and what blends over it do not change.
+    extra: ?vk.Format = null,
     // Null for a pass that declares no depth attachment. The post pass is one:
     // it covers the screen with a triangle and has nothing to occlude.
     depth: ?vk.Format = null,
@@ -503,10 +508,13 @@ pub fn create(context: *const Context, config: Config) CreateError!vk.Pipeline {
     };
 
     const depth_stencil = depthStencilState(config.mode, config.depth_direction);
-    std.debug.assert(config.formats.colour_count >= 1 and config.formats.colour_count <= max_colour_attachments);
-    const colour_count: u32 = if (config.formats.colour == null) 0 else config.formats.colour_count;
-    const blend_attachments: [max_colour_attachments]vk.PipelineColorBlendAttachmentState =
+    std.debug.assert(config.formats.extra == null or config.formats.colour != null);
+    const base_count: u32 = if (config.formats.colour == null) 0 else config.formats.colour_count;
+    const colour_count: u32 = base_count + @intFromBool(config.formats.extra != null);
+    std.debug.assert(config.formats.colour_count >= 1 and colour_count <= max_colour_attachments);
+    var blend_attachments: [max_colour_attachments]vk.PipelineColorBlendAttachmentState =
         @splat(blendAttachment(config.mode));
+    if (config.formats.extra != null and config.mode != .solid) blend_attachments[base_count].color_write_mask = .{};
 
     // A pipeline with no colour attachment has nothing to blend, and the state
     // is still handed over with a count of zero rather than left out: a valid
@@ -529,7 +537,8 @@ pub fn create(context: *const Context, config: Config) CreateError!vk.Pipeline {
 
     // Named rather than passed inline: the structure holds a pointer to it and
     // it has to outlive the call below.
-    const colour_formats: [max_colour_attachments]vk.Format = @splat(config.formats.colour orelse .undefined);
+    var colour_formats: [max_colour_attachments]vk.Format = @splat(config.formats.colour orelse .undefined);
+    if (config.formats.extra) |extra| colour_formats[base_count] = extra;
     const rendering = vk.PipelineRenderingCreateInfo{
         .view_mask = 0,
         .color_attachment_count = colour_count,

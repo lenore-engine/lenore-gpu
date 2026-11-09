@@ -62,7 +62,7 @@ pub const Sky = struct {
             .depth_direction = .reversed,
             .vertex_input = .none,
             .culling = .{ .fixed = .{} },
-            .formats = .{ .colour = targets.colourFormat(), .depth = targets.depthFormat() },
+            .formats = targets.mainFormats(),
             .layout = layout,
             .stages = .{
                 .vertex = .{ .module = module, .entry_point = shader.vertex_entry },

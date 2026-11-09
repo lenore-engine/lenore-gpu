@@ -19,6 +19,8 @@ const bindings = [_]descriptors.Binding{
     // without carrying the fog behind a figure onto its edge.
     .{ .slot = 4, .name = "depth", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
     .{ .slot = 5, .name = "glaze", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
+    // What the style's surfaces said of each texel (`targets.style_format`).
+    .{ .slot = 6, .name = "style", .kind = .combined_image_sampler, .stages = .{ .fragment_bit = true } },
 };
 const Sets = descriptors.Sets(&bindings);
 const OutputPushConstants = extern struct {
@@ -199,6 +201,7 @@ pub const Output = struct {
         self.write(bindings[3].slot, targets.display.view, self.sampler);
         self.write(bindings[4].slot, targets.depth.view, self.sampler);
         self.write(bindings[5].slot, targets.glaze.view, self.sampler);
+        self.write(bindings[6].slot, targets.style.view, self.sampler);
     }
 
     // Under enlargement, before `begin`: every texel's display colour once,
@@ -334,9 +337,9 @@ pub const Output = struct {
         };
     }
 
-    // Opens the rendering into the swapchain image. The HDR colour, the fog and
-    // the glaze are already in the layout the fragment stage samples: the
-    // opaque, fog and glaze passes leave them so.
+    // Opens the rendering into the swapchain image. The HDR colour, the style
+    // target, the fog and the glaze are already in the layout the fragment
+    // stage samples: the opaque, fog and glaze passes leave them so.
     pub fn begin(self: *const Output, command_buffer: vk.CommandBuffer, target: Target) void {
         post.begin(self.context, command_buffer, target);
     }

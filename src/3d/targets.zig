@@ -1,5 +1,7 @@
 // The 3D frame's colour and depth at the render extent: the opaque, sky and
 // transparent passes draw into them, and the output pass reads the colour.
+// Beside the colour the style target, which only opaque surfaces write: what
+// a game's style says of each texel beyond its light, for the output to read.
 // Beside them the fog pass's light and transmittance, at half the extent, which
 // the output pass lays over the colour, and the glaze, the application's
 // translucent draws, which it lays over both.
@@ -16,6 +18,7 @@ const Context = @import("../device/context.zig").Context;
 const image = @import("../object/image.zig");
 const memory = @import("../memory/allocator.zig");
 const attachment = @import("../pass/attachment.zig");
+const pipeline = @import("../binding/pipeline.zig");
 
 pub const CreateError = attachment.CreateError;
 
@@ -28,6 +31,12 @@ pub const fog_format: vk.Format = .r16g16b16a16_sfloat;
 // which the output pass tone-maps as it does the surfaces', and a premultiplied
 // colour over coverage.
 pub const glaze_format: vk.Format = .r16g16b16a16_sfloat;
+
+// Four channels of eight bits, cleared to zero, which is what the sky and a
+// texel no surface covers read as. What they mean is the style's
+// (`assets/shaders/style/surface.slang` writes them, `frame3d_output.slang`
+// reads them); the engine's own style writes zeros.
+pub const style_format: vk.Format = .r8g8b8a8_unorm;
 
 // The output's display colour at the render extent, already encoded as the
 // swapchain takes it, for the enlarging draw to read texel by texel.
@@ -53,6 +62,8 @@ pub const Targets = struct {
     // rgb light already multiplied by its coverage, a the coverage, at the
     // render extent.
     glaze: image.Image,
+    // At the render extent, beside the colour.
+    style: image.Image,
     display: image.Image,
     extent: vk.Extent2D,
     fog_extent: vk.Extent2D,
@@ -77,17 +88,25 @@ pub const Targets = struct {
             .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
         });
         errdefer glaze.deinit();
+        var style = try image.Image.init(context, memory_allocator, .{
+            .width = extent.width,
+            .height = extent.height,
+            .format = style_format,
+            .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
+        });
+        errdefer style.deinit();
         const display = try image.Image.init(context, memory_allocator, .{
             .width = extent.width,
             .height = extent.height,
             .format = display_format,
             .usage = .{ .color_attachment_bit = true, .sampled_bit = true },
         });
-        return .{ .colour = colour, .depth = depth, .fog = fog, .glaze = glaze, .display = display, .extent = extent, .fog_extent = fog_extent };
+        return .{ .colour = colour, .depth = depth, .fog = fog, .glaze = glaze, .style = style, .display = display, .extent = extent, .fog_extent = fog_extent };
     }
 
     pub fn deinit(self: *Targets) void {
         self.display.deinit();
+        self.style.deinit();
         self.glaze.deinit();
         self.fog.deinit();
         self.depth.deinit();
@@ -114,5 +133,11 @@ pub const Targets = struct {
 
     pub fn glazeFormat(self: *const Targets) vk.Format {
         return self.glaze.format;
+    }
+
+    // What a pipeline drawn inside the main rendering declares: the colour,
+    // the style target after it and the depth.
+    pub fn mainFormats(self: *const Targets) pipeline.Formats {
+        return .{ .colour = self.colour.format, .extra = self.style.format, .depth = self.depth.format };
     }
 };
