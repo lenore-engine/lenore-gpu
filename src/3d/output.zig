@@ -34,7 +34,9 @@ const OutputPushConstants = extern struct {
     // Output pixels per texel, the margin in texels, then the shift in texels,
     // x right and y down. A zero scale stretches the target over the image.
     pixel: [4]f32,
-    // xy where patterns laid on the texels start, in texels. zw not read.
+    // xy where patterns laid on the texels start, in texels. z the output
+    // pixels a texel is shown over when the picture is enlarged about its
+    // middle past the whole scale, zero for the scale. w not read.
     pattern: [4]f32,
     // The style's, packed by the application; nothing of the engine's reads
     // them.
@@ -60,6 +62,10 @@ const OutputPixel = struct {
     scale: u32,
     margin: u32,
     shift: [2]f32,
+    // Output pixels a texel is shown over, the picture enlarged about its
+    // middle: at least `scale`, as the target holds no more than that shows.
+    // Zero for `scale`. Between whole numbers texels come out uneven.
+    zoom: f32 = 0,
 };
 
 // Where noise laid on the texels starts. Under enlargement an offset that
@@ -264,6 +270,7 @@ pub const Output = struct {
         if (!std.math.isFinite(exposure) or exposure < 0) return error.InvalidExposure;
         if (pixel) |enlarge| {
             if (enlarge.scale == 0) return error.InvalidPixel;
+            if (enlarge.zoom != 0 and !(enlarge.zoom >= @as(f32, @floatFromInt(enlarge.scale)) and std.math.isFinite(enlarge.zoom))) return error.InvalidPixel;
             for (enlarge.shift) |lane| {
                 if (!(@abs(lane) <= @as(f32, @floatFromInt(enlarge.margin)))) return error.InvalidPixel;
             }
@@ -284,7 +291,7 @@ pub const Output = struct {
                 enlarge.shift[0],
                 enlarge.shift[1],
             } else @splat(0),
-            .pattern = .{ pattern.offset[0], pattern.offset[1], 0, 0 },
+            .pattern = .{ pattern.offset[0], pattern.offset[1], if (pixel) |enlarge| enlarge.zoom else 0, 0 },
             .compose = compose,
         };
     }
