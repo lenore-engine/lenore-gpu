@@ -32,7 +32,7 @@ pub const Loader = struct {
 
 // Chosen at comptime, so the arm a target does not use is never analysed.
 // std.DynLib has no Windows implementation (lib/std/dynamic_library.zig,
-// Zig 0.17.0, where every target outside Linux, Darwin and the BSDs is a
+// Zig 0.17.1, where every target outside Linux, Darwin and the BSDs is a
 // compile error), so Windows goes to the loader in ntdll, which is what std
 // itself calls to open a DLL.
 const Library = switch (builtin.target.os.tag) {
