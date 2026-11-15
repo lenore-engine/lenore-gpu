@@ -13,6 +13,15 @@ pub const PresentModePreference = enum {
     immediate,
 };
 
+// What the compositor does with the alpha the application writes.
+//
+// `ignored` is a window: the surface covers what is behind it whatever the
+// fourth channel holds. `premultiplied` is a surface the desktop shows through,
+// and the colour written must already be scaled by its alpha, which is the form
+// the overlay pipeline produces (Vulkan specification,
+// VkCompositeAlphaFlagBitsKHR).
+pub const Alpha = enum { ignored, premultiplied };
+
 pub const InitError = error{
     InvalidSurfaceDimensions,
     NoAvailablePresentModes,
@@ -64,6 +73,9 @@ pub const Swapchain = struct {
     // recreation reproduce the same choice without another source of truth.
     present_preference: PresentModePreference,
     present_mode: vk.PresentModeKHR,
+    // Retained for the same reason: a resize must not turn a transparent
+    // surface into an opaque one.
+    alpha: Alpha,
     extent: vk.Extent2D,
     handle: vk.SwapchainKHR,
     images: []SwapImage,
@@ -74,6 +86,7 @@ pub const Swapchain = struct {
         allocator: Allocator,
         requested_extent: platform.Extent2D,
         preference: PresentModePreference,
+        alpha: Alpha,
     ) InitError!Swapchain {
         return initRecycle(
             context,
@@ -82,6 +95,7 @@ pub const Swapchain = struct {
             requested_extent,
             .null_handle,
             preference,
+            alpha,
         );
     }
 
@@ -92,6 +106,7 @@ pub const Swapchain = struct {
         requested_extent: platform.Extent2D,
         old_handle: vk.SwapchainKHR,
         preference: PresentModePreference,
+        alpha: Alpha,
     ) InitError!Swapchain {
         const capabilities = try context.instance.getPhysicalDeviceSurfaceCapabilitiesKHR(
             context.physical_device,
@@ -103,7 +118,7 @@ pub const Swapchain = struct {
 
         const surface_format = try findSurfaceFormat(context, surface, allocator);
         const present_mode = try findPresentMode(context, surface, allocator, preference);
-        const composite_alpha = try findCompositeAlpha(capabilities);
+        const composite_alpha = try findCompositeAlpha(capabilities, alpha);
         log.info("present mode: {t}", .{present_mode});
 
         const image_usage = vk.ImageUsageFlags{
@@ -156,6 +171,7 @@ pub const Swapchain = struct {
             .surface_format = surface_format,
             .present_preference = preference,
             .present_mode = present_mode,
+            .alpha = alpha,
             .extent = extent,
             .handle = handle,
             .images = images,
@@ -182,6 +198,7 @@ pub const Swapchain = struct {
             requested_extent,
             self.handle,
             self.present_preference,
+            self.alpha,
         );
 
         // Ownership changes only after the replacement and all of its image
@@ -499,14 +516,23 @@ fn findPresentMode(
     return error.NoAvailablePresentModes;
 }
 
+// A window takes whatever the surface offers, opaque first, because every mode
+// shows the same picture when the application writes an alpha of one. A
+// transparent surface has one acceptable answer: any other mode would show a
+// premultiplied picture as something else, so its absence is an error and not a
+// fallback.
 fn findCompositeAlpha(
     capabilities: vk.SurfaceCapabilitiesKHR,
+    alpha: Alpha,
 ) error{NoSupportedCompositeAlpha}!vk.CompositeAlphaFlagsKHR {
-    const preferred = [_]vk.CompositeAlphaFlagsKHR{
-        .{ .opaque_bit_khr = true },
-        .{ .pre_multiplied_bit_khr = true },
-        .{ .post_multiplied_bit_khr = true },
-        .{ .inherit_bit_khr = true },
+    const preferred: []const vk.CompositeAlphaFlagsKHR = switch (alpha) {
+        .ignored => &.{
+            .{ .opaque_bit_khr = true },
+            .{ .pre_multiplied_bit_khr = true },
+            .{ .post_multiplied_bit_khr = true },
+            .{ .inherit_bit_khr = true },
+        },
+        .premultiplied => &.{.{ .pre_multiplied_bit_khr = true }},
     };
     for (preferred) |candidate|
         if (capabilities.supported_composite_alpha.contains(candidate))

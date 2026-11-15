@@ -258,6 +258,32 @@ pub fn colourAttachment(target: Target) vk.RenderingAttachmentInfo {
 pub const vertex_count: u32 = 3;
 
 pub fn begin(context: *const Context, command_buffer: vk.CommandBuffer, target: Target) void {
+    open(context, command_buffer, target, colourAttachment(target));
+}
+
+// The same rendering for a frame with no scene under it: an application that
+// is only an overlay. Nothing is going to cover every texel, so the image is
+// cleared as the rendering opens. `colour` is what the display shows, and on a
+// surface composited with premultiplied alpha all zeroes is the desktop behind
+// it.
+pub fn beginCleared(
+    context: *const Context,
+    command_buffer: vk.CommandBuffer,
+    target: Target,
+    colour: [4]f32,
+) void {
+    var attachment = colourAttachment(target);
+    attachment.load_op = .clear;
+    attachment.clear_value = .{ .color = .{ .float_32 = colour } };
+    open(context, command_buffer, target, attachment);
+}
+
+fn open(
+    context: *const Context,
+    command_buffer: vk.CommandBuffer,
+    target: Target,
+    colour: vk.RenderingAttachmentInfo,
+) void {
     const barriers = beginBarriers(target);
     context.device.cmdPipelineBarrier2(command_buffer, &.{
         .image_memory_barrier_count = barriers.len,
@@ -278,7 +304,6 @@ pub fn begin(context: *const Context, command_buffer: vk.CommandBuffer, target: 
         .extent = target.extent,
     }});
 
-    const colour = colourAttachment(target);
     context.device.cmdBeginRendering(command_buffer, &.{
         .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = target.extent },
         .layer_count = 1,

@@ -53,6 +53,7 @@ pub const FrameCapacity = frame_set.Capacity;
 pub const Surface = surface.Surface;
 pub const Swapchain = swapchain.Swapchain;
 pub const PresentModePreference = swapchain.PresentModePreference;
+pub const SwapchainAlpha = swapchain.Alpha;
 
 pub const MemoryAllocator = memory.MemoryAllocator;
 pub const MemoryConfig = memory.Config;

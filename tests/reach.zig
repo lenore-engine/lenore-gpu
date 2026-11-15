@@ -50,6 +50,7 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Surface.deinit;
 
     _ = &gpu.Swapchain.init;
+    _ = &gpu.PostPass.beginCleared;
     _ = &gpu.Swapchain.deinit;
     _ = &gpu.Swapchain.recreate;
     _ = &gpu.Swapchain.acquireNextImage;
