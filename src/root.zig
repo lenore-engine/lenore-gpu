@@ -178,6 +178,7 @@ pub const UiPass = ui.UiPass;
 pub const UiShader = ui.Shader;
 pub const UiCapacity = ui.Capacity;
 pub const UiRegistry = ui.Registry;
+pub const UiImageKind = ui.ImageKind;
 pub const UiPushConstants = ui.PushConstants;
 pub const ui_bindings = ui.bindings;
 pub const uiVertexInput = ui.vertex_input;

@@ -47,12 +47,21 @@ test "the bound index width follows the declaration rather than restating it" {
     try testing.expectEqual(u32, res.DrawIndex);
 }
 
-test "the vertex stage alone reads the push block" {
-    try testing.expectEqual(8, @sizeOf(gpu.UiPushConstants));
+// The fragment stage reads `kind`, and a push of it alone has to name every
+// stage of the one range its bytes fall in.
+test "both stages read the push block, through one range" {
+    try testing.expectEqual(16, @sizeOf(gpu.UiPushConstants));
     try testing.expectEqual(@sizeOf(gpu.UiPushConstants), gpu.uiPushConstantRange.size);
     try testing.expectEqual(0, gpu.uiPushConstantRange.offset);
     try testing.expect(gpu.uiPushConstantRange.stage_flags.vertex_bit);
-    try testing.expect(!gpu.uiPushConstantRange.stage_flags.fragment_bit);
+    try testing.expect(gpu.uiPushConstantRange.stage_flags.fragment_bit);
+}
+
+// The shader compares against these numbers, and a push carries the backing
+// integer.
+test "an image kind is pushed as the number the shader compares against" {
+    try testing.expectEqual(0, @backingInt(gpu.UiImageKind.coverage));
+    try testing.expectEqual(1, @backingInt(gpu.UiImageKind.colour));
 }
 
 test "the shader is handed the reciprocal, so a vertex costs no divide" {

@@ -171,7 +171,7 @@ test "the device-facing surface is compiled" {
     _ = &gpu.UiRegistry.deinit;
     _ = &gpu.UiRegistry.add;
     _ = &gpu.UiRegistry.remove;
-    _ = &gpu.UiRegistry.descriptorSet;
+    _ = &gpu.UiRegistry.resolve;
     _ = &gpu.UiRegistry.count;
 
     _ = &gpu.MorphPass.init;

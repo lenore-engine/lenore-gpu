@@ -26,32 +26,63 @@ const Allocator = std.mem.Allocator;
 
 // What a UI shader has to supply. One vertex stage and one fragment stage, and
 // no variants: the fragment stage multiplies the vertex colour by the sampled
-// texel unconditionally, so a solid fill is the white image and a tinted glyph
-// is a coverage image, with no branch and no second pipeline between them.
+// texel unconditionally, so a solid fill is the white image, a tinted glyph is
+// a coverage image and a picture is a colour image, with no second pipeline
+// between them.
 pub const Shader = struct {
     spirv: []const u32,
     vertex_entry: [*:0]const u8,
     fragment_entry: [*:0]const u8,
 };
 
-// The block the vertex stage reads.
+// How the fragment stage reads a registered image, which decides what the
+// destination is scaled by. Both are premultiplied.
+//
+// The values are what the shader compares `UiPushConstants.kind` against.
+pub const ImageKind = enum(u32) {
+    // Four channels of coverage. For a glyph rasterised per colour stripe they
+    // differ, RGB being each stripe's and A the whole pixel's, so the
+    // destination is scaled per channel by one minus the vertex alpha times
+    // the texel. The white texel and a mask are the case where all four agree.
+    coverage = 0,
+    // A colour and its alpha: a picture, a full-colour icon, a thumbnail. The
+    // destination is scaled in every channel by one minus the vertex alpha
+    // times the texel's alpha. Read as coverage instead, a texel's colour
+    // would decide how much of what is behind it shows through.
+    colour = 1,
+};
+
+// The block both stages read.
 //
 // The reciprocal rather than the extent, so the shader turns a pixel position
 // into clip space with a multiply and no divide per vertex. Recomputing it per
 // frame costs two divides on the host and removes one from every vertex.
+//
+// `kind` is the `ImageKind` of the image the current draw samples, pushed
+// again only where it differs from the draw before. A uniform rather than a
+// second pipeline, because a draw list interleaves glyphs and pictures in the
+// order they are painted, and a pipeline per kind would bind as often as the
+// kind changes for the same effect.
+//
+// The shader's block is rounded up to its eight-byte alignment, which the
+// reflection reports as sixteen bytes, so the tail is declared on both sides
+// rather than left to differ.
 pub const PushConstants = extern struct {
     inverse_extent: [2]f32,
+    kind: u32,
+    padding: u32 = 0,
 
     comptime {
-        std.debug.assert(@sizeOf(PushConstants) == 8);
+        std.debug.assert(@sizeOf(PushConstants) == 16);
+        std.debug.assert(@offsetOf(PushConstants, "kind") == 8);
     }
 };
 
-// The vertex stage alone. The fragment stage reads the descriptor and the
-// interpolated colour and needs nothing from here, so a range naming it would
-// declare a block it never reads.
+// One range for both stages. A push must name every stage of each range its
+// bytes overlap (Vulkan specification, vkCmdPushConstants), so `kind` is
+// pushed with both flags although only the fragment stage reads it.
 pub const push_constant_range: vk.PushConstantRange = .{
-    .stage_flags = .{ .vertex_bit = true },
+    .stage_flags = .{ .vertex_bit = true, .fragment_bit = true },
     .offset = 0,
     .size = @sizeOf(PushConstants),
 };
@@ -131,6 +162,13 @@ pub const sampled_layout: vk.ImageLayout = .shader_read_only_optimal;
 const Registered = struct {
     view: vk.ImageView,
     sampler: vk.Sampler,
+    kind: ImageKind,
+};
+
+// What a draw naming a registered image binds and pushes.
+pub const Resolved = struct {
+    set: vk.DescriptorSet,
+    kind: ImageKind,
 };
 
 const Pool = pool.ResourcePool(Registered);
@@ -191,10 +229,11 @@ pub const Registry = struct {
         allocator: Allocator,
         view: vk.ImageView,
         sampler: vk.Sampler,
+        kind: ImageKind,
     ) AddError!res.ImageHandle {
         if (self.slots.count() >= self.capacity) return error.RegistryFull;
 
-        const handle = self.slots.add(allocator, .{ .view = view, .sampler = sampler }) catch |err| switch (err) {
+        const handle = self.slots.add(allocator, .{ .view = view, .sampler = sampler, .kind = kind }) catch |err| switch (err) {
             error.PoolExhausted => return error.RegistryFull,
             else => |remaining| return remaining,
         };
@@ -219,12 +258,14 @@ pub const Registry = struct {
         _ = self.slots.remove(poolHandleOf(handle));
     }
 
-    // The set a draw naming this image binds, or null if the handle names
-    // nothing live. A stale handle is a draw that is skipped rather than one
-    // that samples whatever took the slot.
-    pub fn descriptorSet(self: *const Registry, handle: res.ImageHandle) ?vk.DescriptorSet {
-        const slot = self.slots.slotIndex(poolHandleOf(handle)) orelse return null;
-        return self.sets.set(slot);
+    // The set a draw naming this image binds and the kind it pushes, or null
+    // if the handle names nothing live. A stale handle is a draw that is
+    // skipped rather than one that samples whatever took the slot.
+    pub fn resolve(self: *const Registry, handle: res.ImageHandle) ?Resolved {
+        const pool_handle = poolHandleOf(handle);
+        const slot = self.slots.slotIndex(pool_handle) orelse return null;
+        const registered = self.slots.get(pool_handle) orelse return null;
+        return .{ .set = self.sets.set(slot), .kind = registered.kind };
     }
 
     pub fn count(self: *const Registry) u32 {
@@ -425,7 +466,11 @@ pub const UiPass = struct {
             index_type,
         );
 
-        const constants: PushConstants = .{ .inverse_extent = inverseExtent(extent) };
+        var pushed: ImageKind = .coverage;
+        const constants: PushConstants = .{
+            .inverse_extent = inverseExtent(extent),
+            .kind = @backingInt(pushed),
+        };
         device.cmdPushConstants(
             command_buffer,
             self.layout,
@@ -436,18 +481,31 @@ pub const UiPass = struct {
         );
 
         // Rebinding a set that is already bound is a command the driver still
-        // has to process, and a UI's draws mostly share one image.
+        // has to process, and a UI's draws mostly share one image. The kind
+        // changes less often still.
         var bound: vk.DescriptorSet = .null_handle;
         for (draws) |draw| {
             const scissor = scissorFor(draw.clip, extent) orelse continue;
             // A handle the registry no longer knows is a draw that is skipped.
             // The alternative is sampling whatever took the slot, which is a
             // picture rather than a diagnostic.
-            const set = self.registry.descriptorSet(draw.image) orelse continue;
+            const resolved = self.registry.resolve(draw.image) orelse continue;
 
-            if (set != bound) {
-                device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, 0, &.{set}, &.{});
-                bound = set;
+            if (resolved.set != bound) {
+                device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, 0, &.{resolved.set}, &.{});
+                bound = resolved.set;
+            }
+            if (resolved.kind != pushed) {
+                const kind: u32 = @backingInt(resolved.kind);
+                device.cmdPushConstants(
+                    command_buffer,
+                    self.layout,
+                    push_constant_range.stage_flags,
+                    @offsetOf(PushConstants, "kind"),
+                    @sizeOf(u32),
+                    @ptrCast(&kind),
+                );
+                pushed = resolved.kind;
             }
             device.cmdSetScissor(command_buffer, 0, &.{scissor});
             // No vertex base and no instance base. An index addresses the
