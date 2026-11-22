@@ -320,6 +320,12 @@ test "the device-facing surface is compiled" {
     _ = &gpu.BloomPass.levelCount;
     _ = &gpu.BloomPass.compositeView;
     _ = &gpu.BloomPass.compositeSampler;
+    _ = &gpu.OverlayGlow.init;
+    _ = &gpu.OverlayGlow.deinit;
+    _ = &gpu.OverlayGlow.recreate;
+    _ = &gpu.OverlayGlow.targetExtent;
+    _ = &gpu.OverlayGlow.begin;
+    _ = &gpu.OverlayGlow.end;
 
     _ = &gpu.UploadBatch.begin;
     _ = &gpu.UploadBatch.deinit;

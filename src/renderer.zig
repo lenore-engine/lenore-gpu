@@ -1302,21 +1302,21 @@ pub const Renderer = struct {
         // Two, differing in the fragment entry point alone. One layout and one
         // set serve both, so which is bound is the only thing a recording
         // decides about the composite.
-        const post_pipeline = try pipeline.create(context, postConfig(
+        const post_pipeline = try pipeline.create(context, post.config(
             post_layout,
             post_module,
-            shaders.post,
-            present_format,
+            shaders.post.vertex_entry,
             shaders.post.fragment_entry,
+            present_format,
         ));
         errdefer context.device.destroyPipeline(post_pipeline, null);
 
-        const post_bloom_pipeline = try pipeline.create(context, postConfig(
+        const post_bloom_pipeline = try pipeline.create(context, post.config(
             post_layout,
             post_module,
-            shaders.post,
-            present_format,
+            shaders.post.vertex_entry,
             shaders.post.bloom_fragment_entry,
+            present_format,
         ));
         errdefer context.device.destroyPipeline(post_bloom_pipeline, null);
 
@@ -2569,26 +2569,6 @@ fn reportShaderStatistics(
 
 // The post pipelines differ in the fragment entry point and in nothing else, so
 // the rest of the configuration is stated once.
-fn postConfig(
-    layout: vk.PipelineLayout,
-    module: vk.ShaderModule,
-    shader: post.Shader,
-    format: vk.Format,
-    fragment_entry: [*:0]const u8,
-) pipeline.Config {
-    return .{
-        .mode = .solid,
-        .vertex_input = .none,
-        .culling = .{ .fixed = .{} },
-        .formats = .{ .colour = format },
-        .layout = layout,
-        .stages = .{
-            .vertex = .{ .module = module, .entry_point = shader.vertex_entry },
-            .fragment = .{ .module = module, .entry_point = fragment_entry },
-        },
-    };
-}
-
 // Every draw a batch makes: the whole mesh, or each of its ranges in order.
 // The ranges were checked against the mesh when the frame was planned.
 fn drawBatch(context: *const Context, command_buffer: vk.CommandBuffer, batch: RecordBatch) void {

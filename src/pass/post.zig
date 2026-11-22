@@ -4,6 +4,7 @@ const bloom = @import("bloom.zig");
 const Context = @import("../device/context.zig").Context;
 const descriptors = @import("../binding/descriptors.zig");
 const pass = @import("scene.zig");
+const pipeline = @import("../binding/pipeline.zig");
 
 const Allocator = std.mem.Allocator;
 
@@ -331,7 +332,12 @@ pub const Source = struct {
     sampler: vk.Sampler,
     bloom_view: vk.ImageView,
     bloom_sampler: vk.Sampler,
-    depth_view: vk.ImageView,
+    // Null for a picture with no depth under it, such as a two-dimensional
+    // application's. Slot 2 is then left unwritten, which is sound only for a
+    // pipeline whose shader never names it (Vulkan specification, Descriptor
+    // Set Binding: a descriptor must be valid only where it is statically
+    // used).
+    depth_view: ?vk.ImageView,
 };
 
 pub fn write(context: *const Context, sets: *const Sets, source: Source) void {
@@ -355,7 +361,7 @@ pub fn write(context: *const Context, sets: *const Sets, source: Source) void {
             // Vulkan specification, VkDescriptorImageInfo: the sampler is used
             // only for sampler and combined image sampler descriptors.
             .sampler = .null_handle,
-            .image_view = source.depth_view,
+            .image_view = source.depth_view orelse .null_handle,
             // The main pass leaves its depth in the same layout as its colour.
             .image_layout = pass.sampled_layout,
         },
@@ -374,7 +380,30 @@ pub fn write(context: *const Context, sets: *const Sets, source: Source) void {
             .p_texel_buffer_view = &no_texel_buffers,
         };
     }
-    context.device.updateDescriptorSets(&writes, null);
+    const count: usize = if (source.depth_view == null) 2 else bindings.len;
+    context.device.updateDescriptorSets(writes[0..count], null);
+}
+
+// A present pipeline: the covering triangle, no vertex buffer, and a fragment
+// stage that replaces every pixel of the target.
+pub fn config(
+    layout: vk.PipelineLayout,
+    module: vk.ShaderModule,
+    vertex_entry: [*:0]const u8,
+    fragment_entry: [*:0]const u8,
+    format: vk.Format,
+) pipeline.Config {
+    return .{
+        .mode = .solid,
+        .vertex_input = .none,
+        .culling = .{ .fixed = .{} },
+        .formats = .{ .colour = format },
+        .layout = layout,
+        .stages = .{
+            .vertex = .{ .module = module, .entry_point = vertex_entry },
+            .fragment = .{ .module = module, .entry_point = fragment_entry },
+        },
+    };
 }
 
 // Vulkan specification, VkWriteDescriptorSet: the members not selected by

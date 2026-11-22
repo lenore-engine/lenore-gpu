@@ -419,6 +419,11 @@ pub const perFrameOffsetAlignment = per_frame.offsetAlignment;
 
 pub const PostPass = post;
 pub const PostTarget = post.Target;
+const overlay_glow = @import("pass/overlay_glow.zig");
+pub const OverlayGlow = overlay_glow.OverlayGlow;
+pub const OverlayGlowShader = overlay_glow.Shader;
+pub const OverlayGlowInitError = overlay_glow.InitError;
+pub const overlay_glow_format = overlay_glow.target_format;
 pub const PostSets = post.Sets;
 pub const PostSource = post.Source;
 pub const PostBindings = post.bindings;
