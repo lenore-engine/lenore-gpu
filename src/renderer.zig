@@ -2433,7 +2433,7 @@ pub const Renderer = struct {
         frame_plan: RecordPlan,
     ) void {
         const look = frame_plan.look orelse return;
-        self.bloom.record(command_buffer, look, frame_plan.post_constants.exposure);
+        self.bloom.record(command_buffer, look, frame_plan.post_constants.exposure, &.{});
         self.bloom_chains += 1;
     }
 

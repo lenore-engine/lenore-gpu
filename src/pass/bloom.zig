@@ -544,6 +544,10 @@ pub const BloomPass = struct {
         // so that the threshold is a statement about what will be displayed as
         // white rather than about the scene's own units.
         exposure: f32,
+        // Rectangles of the source, in its pixels, that give no light: the
+        // extract's output is cleared to black over them before anything
+        // reads it, so no level of the chain holds what was there.
+        quiet: []const vk.Rect2D,
     ) void {
         const device = self.context.device;
 
@@ -580,6 +584,7 @@ pub const BloomPass = struct {
                     .weight = 0,
                     .extract = @intFromBool(step == 0),
                 },
+                .quiet = if (step == 0) quiet else &.{},
             });
         }
 
@@ -635,6 +640,8 @@ pub const BloomPass = struct {
         level: u32,
         load_op: vk.AttachmentLoadOp,
         push: PushConstants,
+        // Source rectangles cleared on the level after the draw.
+        quiet: []const vk.Rect2D = &.{},
     };
 
     fn draw(self: *const BloomPass, command_buffer: vk.CommandBuffer, step: Step) void {
@@ -683,7 +690,43 @@ pub const BloomPass = struct {
             @ptrCast(&push),
         );
         device.cmdDraw(command_buffer, vertex_count, 1, 0, 0);
+        if (step.quiet.len > 0) self.clearQuiet(command_buffer, step.quiet, extent);
         device.cmdEndRendering(command_buffer);
+    }
+
+    // Clears the level being drawn, `extent` large, over each of `quiet`, given
+    // in the source's pixels. Inside the rendering instance the draw is in,
+    // which vkCmdClearAttachments requires (vk.xml, renderpass="inside"), and
+    // after the draw: the clear is a colour attachment write performed in
+    // rasterization order (Vulkan specification, Clear Commands, Clearing
+    // Images Inside a Render Pass Instance), so it lands over what the draw
+    // wrote.
+    //
+    // A rectangle is scaled to the level and rounded inward, so a clear never
+    // takes a texel the rectangle only partly covers: light just outside it,
+    // a frame drawn round a picture, keeps its glow. The thirteen taps reach
+    // two source texels past a level texel's centre, so a picture's outermost
+    // two or so pixels still spill into the texels beside the cleared ones.
+    fn clearQuiet(self: *const BloomPass, command_buffer: vk.CommandBuffer, quiet: []const vk.Rect2D, extent: vk.Extent2D) void {
+        const clear: vk.ClearAttachment = .{
+            .aspect_mask = .{ .color_bit = true },
+            .color_attachment = 0,
+            .clear_value = .{ .color = .{ .float_32 = .{ 0, 0, 0, 1 } } },
+        };
+        const sx = @as(f32, @floatFromInt(extent.width)) / @as(f32, @floatFromInt(self.source_extent.width));
+        const sy = @as(f32, @floatFromInt(extent.height)) / @as(f32, @floatFromInt(self.source_extent.height));
+        var batch: [quiet_batch]vk.ClearRect = undefined;
+        var count: usize = 0;
+        for (quiet) |rect| {
+            const level = inward(rect, sx, sy, extent) orelse continue;
+            batch[count] = .{ .rect = level, .base_array_layer = 0, .layer_count = 1 };
+            count += 1;
+            if (count == batch.len) {
+                self.context.device.cmdClearAttachments(command_buffer, &.{clear}, batch[0..count]);
+                count = 0;
+            }
+        }
+        if (count > 0) self.context.device.cmdClearAttachments(command_buffer, &.{clear}, batch[0..count]);
     }
 
     fn levelBarrier(
@@ -694,6 +737,26 @@ pub const BloomPass = struct {
         return levelBarrierFor(self.chain.handle, level, transition);
     }
 };
+
+// Clear rectangles recorded per call, a stack array's worth.
+const quiet_batch = 32;
+
+// `rect` in source pixels scaled by `sx`, `sy` onto a level `extent` large,
+// rounded inward and kept inside the level; null when nothing is left. A
+// clear rectangle must lie in the render area and have a nonzero size
+// (Vulkan specification, vkCmdClearAttachments valid usage).
+pub fn inward(rect: vk.Rect2D, sx: f32, sy: f32, extent: vk.Extent2D) ?vk.Rect2D {
+    const x0 = @max(@ceil(@as(f32, @floatFromInt(rect.offset.x)) * sx), 0);
+    const y0 = @max(@ceil(@as(f32, @floatFromInt(rect.offset.y)) * sy), 0);
+    const x1 = @min(@floor(@as(f32, @floatFromInt(@as(i64, rect.offset.x) + rect.extent.width)) * sx), @as(f32, @floatFromInt(extent.width)));
+    const y1 = @min(@floor(@as(f32, @floatFromInt(@as(i64, rect.offset.y) + rect.extent.height)) * sy), @as(f32, @floatFromInt(extent.height)));
+    if (x1 <= x0 or y1 <= y0) return null;
+    // Whole numbers already, so the truncation is exact.
+    return .{
+        .offset = .{ .x = @trunc(x0), .y = @trunc(y0) },
+        .extent = .{ .width = @trunc(x1 - x0), .height = @trunc(y1 - y0) },
+    };
+}
 
 // What one level is moving between, at the point in the chain where it moves.
 pub const LevelTransition = enum {
