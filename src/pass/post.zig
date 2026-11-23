@@ -71,8 +71,10 @@ pub const SettingsError = error{InvalidExposure};
 pub const PushConstants = extern struct {
     exposure: f32,
     bloom: f32,
-    // Zero, and read by nothing: the gap up to the application's offset.
-    unused: [2]f32 = @splat(0),
+    // Read only by the overlay composite (`overlay_glow.Scanlines`), and zero
+    // for every other entry point: the gap up to the application's offset.
+    scanline_period: f32 = 0,
+    scanline_depth: f32 = 0,
     application: [application_size]u8,
 
     comptime {

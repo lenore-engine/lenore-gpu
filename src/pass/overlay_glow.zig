@@ -46,10 +46,42 @@ pub const Shader = struct {
     fragment_entry: [*:0]const u8,
 };
 
+// Dark rows across the whole picture, glow included, as a screen with visible
+// lines has them: one in every `period` pixels of the presentable image keeps
+// `1 - depth` of its light. In pixels and not in an application's units, so
+// that each line is one whole row however the surface is scaled. A period
+// below two draws none.
+pub const Scanlines = struct {
+    period: u32 = 0,
+    depth: f32 = 0,
+};
+
+pub const Settings = struct {
+    bloom: bloom.Settings = .{},
+    scanlines: Scanlines = .{},
+};
+
+// The picture as worn tape on a curved tube shows it, for one frame: the
+// composite bends it about the middle by `curve` (the share by which a corner
+// is pulled toward the middle; outside the bent picture is opaque black),
+// splits red and blue `chroma` pixels apart, and with `noise` from zero to
+// one shakes rows sideways and lays grain and a rolling band over it, moving
+// with `time` in seconds. All zero draws the picture as it is. Read by the
+// composite where an application's post bytes would be, since no
+// application owns that push block.
+pub const Tape = extern struct {
+    curve: f32 = 0,
+    chroma: f32 = 0,
+    noise: f32 = 0,
+    time: f32 = 0,
+};
+
 pub const InitError = image.InitError ||
     bloom.InitError ||
     bloom.SettingsError ||
-    pipeline.CreateError;
+    pipeline.CreateError ||
+    // A depth outside zero to one, or not a number.
+    error{InvalidScanlines};
 
 pub const OverlayGlow = struct {
     context: *const Context,
@@ -58,7 +90,7 @@ pub const OverlayGlow = struct {
 
     target: image.Image,
     chain: bloom.BloomPass,
-    settings: bloom.Settings,
+    settings: Settings,
     look: bloom.Look,
 
     module: vk.ShaderModule,
@@ -73,7 +105,7 @@ pub const OverlayGlow = struct {
         extent: vk.Extent2D,
         // The presentable image's, which the composite writes.
         present_format: vk.Format,
-        settings: bloom.Settings,
+        settings: Settings,
         chain_shader: bloom.Shader,
         composite_shader: Shader,
     ) InitError!OverlayGlow {
@@ -90,7 +122,8 @@ pub const OverlayGlow = struct {
             chain_shader,
         );
         errdefer chain.deinit();
-        const look = try bloom.resolve(settings, chain.levelCount());
+        if (!(settings.scanlines.depth >= 0 and settings.scanlines.depth <= 1)) return error.InvalidScanlines;
+        const look = try bloom.resolve(settings.bloom, chain.levelCount());
 
         const module = try pipeline.createModule(context, composite_shader.spirv);
         errdefer context.device.destroyShaderModule(module, null);
@@ -156,7 +189,7 @@ pub const OverlayGlow = struct {
         try self.chain.recreate(extent, target.view);
         self.target.deinit();
         self.target = target;
-        self.look = try bloom.resolve(self.settings, self.chain.levelCount());
+        self.look = try bloom.resolve(self.settings.bloom, self.chain.levelCount());
         self.writeSources();
     }
 
@@ -175,7 +208,9 @@ pub const OverlayGlow = struct {
 
     // Closes the overlay's rendering, runs the chain over it and writes the
     // composite into `present`, leaving that image ready to be presented.
-    pub fn end(self: *const OverlayGlow, command_buffer: vk.CommandBuffer, present: post.Target) void {
+    // `quiet` are rectangles of the picture, in its pixels, that give no glow
+    // (`bloom.BloomPass.record`); `tape` is how this frame is played.
+    pub fn end(self: *const OverlayGlow, command_buffer: vk.CommandBuffer, present: post.Target, quiet: []const vk.Rect2D, tape: Tape) void {
         const device = self.context.device;
         device.cmdEndRendering(command_buffer);
 
@@ -186,14 +221,16 @@ pub const OverlayGlow = struct {
         });
 
         // One, because the picture is display colour and has no exposure.
-        self.chain.record(command_buffer, self.look, 1);
+        self.chain.record(command_buffer, self.look, 1, quiet);
 
         post.begin(self.context, command_buffer, present);
         device.cmdBindPipeline(command_buffer, .graphics, self.composite);
         device.cmdBindDescriptorSets(command_buffer, .graphics, self.layout, 0, &.{self.sets.set(0)}, &.{});
         // Infallible: an exposure of one is valid, and the look came from
         // `bloom.resolve`.
-        const constants = post.pushConstants(.{}, self.look) catch unreachable;
+        var constants = post.pushConstants(.{ .application = .of(tape) }, self.look) catch unreachable;
+        constants.scanline_period = @floatFromInt(self.settings.scanlines.period);
+        constants.scanline_depth = self.settings.scanlines.depth;
         device.cmdPushConstants(
             command_buffer,
             self.layout,
