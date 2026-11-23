@@ -44,6 +44,28 @@ test "the chain's base is half the target, and never nothing" {
     );
 }
 
+test "a quiet rectangle is scaled to the level and rounded inward" {
+    const half: f32 = 0.5;
+    const level: vk.Extent2D = .{ .width = 100, .height = 50 };
+    // Even edges halve exactly.
+    try testing.expectEqual(
+        vk.Rect2D{ .offset = .{ .x = 10, .y = 5 }, .extent = .{ .width = 20, .height = 10 } },
+        gpu.Bloom.inward(.{ .offset = .{ .x = 20, .y = 10 }, .extent = .{ .width = 40, .height = 20 } }, half, half, level).?,
+    );
+    // An odd edge loses the level texel it only half covers, on either side.
+    try testing.expectEqual(
+        vk.Rect2D{ .offset = .{ .x = 11, .y = 6 }, .extent = .{ .width = 19, .height = 9 } },
+        gpu.Bloom.inward(.{ .offset = .{ .x = 21, .y = 11 }, .extent = .{ .width = 39, .height = 19 } }, half, half, level).?,
+    );
+    // Kept inside the level, and nothing where nothing is left.
+    try testing.expectEqual(
+        vk.Rect2D{ .offset = .{ .x = 0, .y = 40 }, .extent = .{ .width = 5, .height = 10 } },
+        gpu.Bloom.inward(.{ .offset = .{ .x = -8, .y = 80 }, .extent = .{ .width = 18, .height = 60 } }, half, half, level).?,
+    );
+    try testing.expectEqual(@as(?vk.Rect2D, null), gpu.Bloom.inward(.{ .offset = .{ .x = 21, .y = 0 }, .extent = .{ .width = 1, .height = 40 } }, half, half, level));
+    try testing.expectEqual(@as(?vk.Rect2D, null), gpu.Bloom.inward(.{ .offset = .{ .x = 300, .y = 0 }, .extent = .{ .width = 10, .height = 10 } }, half, half, level));
+}
+
 test "the chain stops where a level would fall under eight texels" {
     // The property rather than a table of answers: the deepest level is at least
     // eight texels on both sides, and the level after it would not be.
