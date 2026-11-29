@@ -66,7 +66,9 @@ pub const Settings = struct {
 // is pulled toward the middle; outside the bent picture is opaque black),
 // splits red and blue `chroma` pixels apart, and with `noise` from zero to
 // one shakes rows sideways and lays grain and a rolling band over it, moving
-// with `time` in seconds. All zero draws the picture as it is. Read by the
+// with `time` in seconds. `tear` throws chunks of rows sideways by up to that
+// many pixels, new chunks twenty times a second. All zero but `time` draws the
+// picture as it is. Read by the
 // composite where an application's post bytes would be, since no
 // application owns that push block.
 pub const Tape = extern struct {
@@ -74,6 +76,7 @@ pub const Tape = extern struct {
     chroma: f32 = 0,
     noise: f32 = 0,
     time: f32 = 0,
+    tear: f32 = 0,
 };
 
 pub const InitError = image.InitError ||
