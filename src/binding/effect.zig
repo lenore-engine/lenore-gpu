@@ -10,16 +10,15 @@ const pipeline = @import("pipeline.zig");
 // What it removes is a ladder every consumer of this module writes by hand:
 // create a module and `errdefer` its destroy, create a layout and `errdefer`
 // that, create each pipeline with an `errdefer` of its own, and then a `deinit`
-// destroying all of it in the reverse order. Seven consumers had a copy, from
-// three lines in the smallest to thirty in `atoms`, and the reverse order is
-// stated once here rather than seven times.
+// destroying all of it in the reverse order. The reverse order is stated once
+// here rather than at every consumer.
 //
-// The shape is read off `atoms`, which is what rules out anything fixed: two
-// modules, two layouts, seven compute pipelines and three graphics passes, each
-// pass with its own blend mode. A type with one module and one layout would fit
-// four consumers and force the fifth to keep its ladder.
+// Nothing about the counts is fixed, because a consumer like the `atoms`
+// example has two modules, two layouts, seven compute pipelines and three
+// graphics passes, each pass with its own blend mode. A type with one module
+// and one layout would leave such a consumer writing its ladder by hand.
 //
-// Comptime carries what is comptime — which modules, layouts and pipelines
+// Comptime carries what is comptime: which modules, layouts and pipelines
 // exist, what each is called, which module and layout each pipeline is built
 // from, and every piece of graphics state that is a property of the shader
 // rather than of the window. Runtime carries the two things that cannot be
@@ -56,9 +55,13 @@ pub const Graphics = struct {
 // would the `Stage` inside it. Naming the type once at the top of an entry
 // gives every field below a known destination, and the nested `.stage` and
 // `.graphics` literals then coerce on their own.
+//
+// A name may be left out where the table declares one module or one layout,
+// which is every table of one shader file: the name would say nothing the
+// declaration above it does not.
 pub const Spec = struct {
-    module: []const u8,
-    layout: []const u8,
+    module: ?[]const u8 = null,
+    layout: ?[]const u8 = null,
     stage: Stage,
 };
 
@@ -67,6 +70,12 @@ fn indexOfName(comptime names: anytype, comptime sought: []const u8) ?usize {
         if (std.mem.eql(u8, name, sought)) return index;
     }
     return null;
+}
+
+// The index `name` resolves to among `names`, the only one when it is null.
+fn resolve(comptime names: anytype, comptime name: ?[]const u8) ?usize {
+    if (name) |given| return indexOfName(names, given);
+    return if (names.len == 1) 0 else null;
 }
 
 // `declaration` is a struct of three fields:
@@ -102,10 +111,14 @@ pub fn ShaderEffect(comptime declaration: anytype) type {
         }
         for (pipeline_fields) |field_name| {
             const spec: Spec = @field(declaration.pipelines, field_name);
-            if (indexOfName(module_names, spec.module) == null)
-                @compileError(field_name ++ " names no declared module: " ++ spec.module);
-            if (indexOfName(layout_names, spec.layout) == null)
-                @compileError(field_name ++ " names no declared layout: " ++ spec.layout);
+            if (resolve(module_names, spec.module) == null) @compileError(if (spec.module) |name|
+                field_name ++ " names no declared module: " ++ name
+            else
+                field_name ++ " names no module, and the table declares more than one");
+            if (resolve(layout_names, spec.layout) == null) @compileError(if (spec.layout) |name|
+                field_name ++ " names no declared layout: " ++ name
+            else
+                field_name ++ " names no layout, and the table declares more than one");
         }
     }
 
@@ -113,9 +126,7 @@ pub fn ShaderEffect(comptime declaration: anytype) type {
         const Self = @This();
 
         // What a caller says instead of an index. `std.meta.FieldEnum` rather
-        // than an enum built here: the same call exists in 0.16 and in
-        // 0.17-dev, while the type-info shape a hand-rolled `@Type` would
-        // depend on does not survive between them.
+        // than an enum built here, because std already builds exactly this.
         pub const Name = std.meta.FieldEnum(Pipelines);
 
         modules: [module_names.len]vk.ShaderModule,
@@ -132,7 +143,7 @@ pub fn ShaderEffect(comptime declaration: anytype) type {
         // agreeing is the table's business rather than the call site's.
         pub fn layoutFor(self: *const Self, comptime name: Name) vk.PipelineLayout {
             const spec: Spec = @field(declaration.pipelines, @tagName(name));
-            return self.layouts[comptime indexOfName(layout_names, spec.layout).?];
+            return self.layouts[comptime resolve(layout_names, spec.layout).?];
         }
 
         // `config` carries `.modules` and `.layouts` keyed by the names above,
@@ -172,8 +183,8 @@ pub fn ShaderEffect(comptime declaration: anytype) type {
                 context.device.destroyPipeline(handle, null);
             inline for (pipeline_fields, 0..) |field_name, index| {
                 const spec: Spec = @field(declaration.pipelines, field_name);
-                const module = self.modules[comptime indexOfName(module_names, spec.module).?];
-                const layout = self.layouts[comptime indexOfName(layout_names, spec.layout).?];
+                const module = self.modules[comptime resolve(module_names, spec.module).?];
+                const layout = self.layouts[comptime resolve(layout_names, spec.layout).?];
 
                 self.pipelines[index] = switch (spec.stage) {
                     .compute => |entry| try pipeline.createCompute(context, .{

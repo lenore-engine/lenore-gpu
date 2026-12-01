@@ -5,32 +5,32 @@ const gpu = @import("lenore-gpu");
 const testing = std.testing;
 
 test "a material index addresses one of the allocated material sets" {
-    try gpu.validateRendererMaterialIndex(2, 0);
-    try gpu.validateRendererMaterialIndex(2, 1);
+    try gpu.renderer.validateMaterialIndex(2, 0);
+    try gpu.renderer.validateMaterialIndex(2, 1);
 
     // Count is an exclusive bound. The first index past it is the boundary an
     // off-by-one would admit to `DescriptorSets.set`, where ReleaseFast has no
     // assertion left to stop the out-of-bounds read.
     try testing.expectError(
         error.MaterialIndexOutOfRange,
-        gpu.validateRendererMaterialIndex(2, 2),
+        gpu.renderer.validateMaterialIndex(2, 2),
     );
     try testing.expectError(
         error.MaterialIndexOutOfRange,
-        gpu.validateRendererMaterialIndex(0, 0),
+        gpu.renderer.validateMaterialIndex(0, 0),
     );
 }
 
 test "a renderer frame index addresses a tracked frame slot" {
-    try gpu.validateRendererFrameIndex(2, 0);
-    try gpu.validateRendererFrameIndex(2, 1);
-    try testing.expectError(error.FrameIndexOutOfRange, gpu.validateRendererFrameIndex(2, 2));
-    try testing.expectError(error.FrameIndexOutOfRange, gpu.validateRendererFrameIndex(0, 0));
+    try gpu.renderer.validateFrameIndex(2, 0);
+    try gpu.renderer.validateFrameIndex(2, 1);
+    try testing.expectError(error.FrameIndexOutOfRange, gpu.renderer.validateFrameIndex(2, 2));
+    try testing.expectError(error.FrameIndexOutOfRange, gpu.renderer.validateFrameIndex(0, 0));
 }
 
 // Material 0 is solid, material 1 has never been pointed at its textures, and
 // material 2 blends.
-const modes = [_]?gpu.MaterialRecord{
+const modes = [_]?gpu.renderer.MaterialRecord{
     .{ .alpha = .@"opaque", .mask = .{ .alpha_cutoff = 0.5, .factor_alpha = 1 } },
     null,
     .{ .alpha = .blend, .mask = .{ .alpha_cutoff = 0.5, .factor_alpha = 1 } },
@@ -38,24 +38,24 @@ const modes = [_]?gpu.MaterialRecord{
 
 test "a record batch names configured state and a live instance range" {
     // Exact fit at the end of the uploaded instance slice.
-    try gpu.validateRendererRecordBatch(&modes, 5, 0, .{ .back_bit = true }, 3, 2, false);
-    try gpu.validateRendererRecordBatch(&modes, 5, 0, .{}, 0, 5, false);
+    try gpu.renderer.validateRecordBatch(&modes, 5, 0, .{ .back_bit = true }, 3, 2, false);
+    try gpu.renderer.validateRecordBatch(&modes, 5, 0, .{}, 0, 5, false);
 
     try testing.expectError(
         error.MaterialIndexOutOfRange,
-        gpu.validateRendererRecordBatch(&modes, 5, 3, .{}, 0, 1, false),
+        gpu.renderer.validateRecordBatch(&modes, 5, 3, .{}, 0, 1, false),
     );
     try testing.expectError(
         error.MaterialNotConfigured,
-        gpu.validateRendererRecordBatch(&modes, 5, 1, .{}, 0, 1, false),
+        gpu.renderer.validateRecordBatch(&modes, 5, 1, .{}, 0, 1, false),
     );
     try testing.expectError(
         error.EmptyBatch,
-        gpu.validateRendererRecordBatch(&modes, 5, 0, .{}, 0, 0, false),
+        gpu.renderer.validateRecordBatch(&modes, 5, 0, .{}, 0, 0, false),
     );
     try testing.expectError(
         error.UnsupportedCullMode,
-        gpu.validateRendererRecordBatch(
+        gpu.renderer.validateRecordBatch(
             &modes,
             5,
             0,
@@ -67,13 +67,13 @@ test "a record batch names configured state and a live instance range" {
     );
     try testing.expectError(
         error.InstanceRangeOutOfBounds,
-        gpu.validateRendererRecordBatch(&modes, 5, 0, .{}, 4, 2, false),
+        gpu.renderer.validateRecordBatch(&modes, 5, 0, .{}, 4, 2, false),
     );
     // Subtraction after testing `first` avoids overflow even for an arbitrary
     // boundary value supplied by composition.
     try testing.expectError(
         error.InstanceRangeOutOfBounds,
-        gpu.validateRendererRecordBatch(&modes, 5, 0, .{}, std.math.maxInt(u32), 1, false),
+        gpu.renderer.validateRecordBatch(&modes, 5, 0, .{}, std.math.maxInt(u32), 1, false),
     );
 }
 
@@ -84,13 +84,13 @@ test "a solid batch is refused once the list has reached its blended run" {
     // blended fragments already in the attachment.
     try testing.expectError(
         error.SolidBatchAfterBlended,
-        gpu.validateRendererRecordBatch(&modes, 5, 0, .{}, 0, 1, true),
+        gpu.renderer.validateRecordBatch(&modes, 5, 0, .{}, 0, 1, true),
     );
 
     // A blended batch after a blended one is the ordinary case.
-    try gpu.validateRendererRecordBatch(&modes, 5, 2, .{}, 0, 1, true);
+    try gpu.renderer.validateRecordBatch(&modes, 5, 2, .{}, 0, 1, true);
     // And a blended batch may open the run.
-    try gpu.validateRendererRecordBatch(&modes, 5, 2, .{}, 0, 1, false);
+    try gpu.renderer.validateRecordBatch(&modes, 5, 2, .{}, 0, 1, false);
 }
 
 test "the layer order is checked against the material, not the batch's position" {
@@ -98,13 +98,13 @@ test "the layer order is checked against the material, not the batch's position"
     // so the ordering check cannot mask a missing descriptor set.
     try testing.expectError(
         error.MaterialNotConfigured,
-        gpu.validateRendererRecordBatch(&modes, 5, 1, .{}, 0, 1, true),
+        gpu.renderer.validateRecordBatch(&modes, 5, 1, .{}, 0, 1, true),
     );
     // And an index past the table is still out of range, which has to be caught
     // before the mode is read out of it.
     try testing.expectError(
         error.MaterialIndexOutOfRange,
-        gpu.validateRendererRecordBatch(&modes, 5, 3, .{}, 0, 1, true),
+        gpu.renderer.validateRecordBatch(&modes, 5, 3, .{}, 0, 1, true),
     );
 }
 
@@ -114,7 +114,7 @@ test "the layer order is checked against the material, not the batch's position"
 // object and there is none here.
 var unread_mesh: gpu.Mesh = undefined;
 
-fn batch(material_index: u32) gpu.RecordBatch {
+fn batch(material_index: u32) gpu.renderer.RecordBatch {
     return .{
         .mesh = &unread_mesh,
         .material_index = material_index,
@@ -128,7 +128,7 @@ fn batch(material_index: u32) gpu.RecordBatch {
 // One live frame slot with room for the batches above, every descriptor
 // configured, and a five-level chain for a look to be resolved against.
 const ready_frames = [_]usize{4};
-const ready: gpu.RecordState = .{
+const ready: gpu.renderer.RecordState = .{
     .material_records = &modes,
     .frame_instance_counts = &ready_frames,
     .material_buffer_ready = true,
@@ -143,8 +143,8 @@ test "the background is planned at the batch the blended run opens with" {
     // `backgroundSlot` is tested on a first-blended index it is handed, and
     // `validateRecordBatch` on one batch at a time; neither says that the index
     // reaching the slot is the one the list really has.
-    const mixed = [_]gpu.RecordBatch{ batch(0), batch(0), batch(2), batch(2) };
-    const planned = try gpu.planRecording(ready, .{
+    const mixed = [_]gpu.renderer.RecordBatch{ batch(0), batch(0), batch(2), batch(2) };
+    const planned = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &mixed,
         .visible = mixed.len,
@@ -162,12 +162,12 @@ test "the background is planned at the batch the blended run opens with" {
 }
 
 test "a list of one layer puts the background at that layer's edge" {
-    const solid = [_]gpu.RecordBatch{ batch(0), batch(0) };
-    const blended = [_]gpu.RecordBatch{ batch(2), batch(2) };
+    const solid = [_]gpu.renderer.RecordBatch{ batch(0), batch(0) };
+    const blended = [_]gpu.renderer.RecordBatch{ batch(2), batch(2) };
 
     // Nothing blends, so the background goes behind nothing and after
     // everything.
-    const over_solid = try gpu.planRecording(ready, .{
+    const over_solid = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &solid,
         .visible = solid.len,
@@ -179,7 +179,7 @@ test "a list of one layer puts the background at that layer's edge" {
 
     // Everything blends, so the background is what the whole list composites
     // over.
-    const under_blended = try gpu.planRecording(ready, .{
+    const under_blended = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &blended,
         .visible = blended.len,
@@ -191,7 +191,7 @@ test "a list of one layer puts the background at that layer's edge" {
 
     // And a list that asked for no background gets none wherever its layers
     // meet.
-    const flat = try gpu.planRecording(ready, .{
+    const flat = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &blended,
         .visible = blended.len,
@@ -206,10 +206,10 @@ test "a list is refused while the scene set names no lighting cache" {
     // The same precondition as the environment: every fragment samples it, so
     // an unwritten descriptor is undefined behaviour and not a dark picture.
     // A scene that stores no light binds an empty cache rather than none.
-    const solid = [_]gpu.RecordBatch{batch(0)};
+    const solid = [_]gpu.renderer.RecordBatch{batch(0)};
     var unfed = ready;
     unfed.lightmap_ready = false;
-    try testing.expectError(error.LightmapNotConfigured, gpu.planRecording(unfed, .{
+    try testing.expectError(error.LightmapNotConfigured, gpu.renderer.planRecording(unfed, .{
         .frame_index = 0,
         .batches = &solid,
         .visible = solid.len,
@@ -224,7 +224,7 @@ test "an empty list with no background asks nothing of the renderer's state" {
     // array, no environment and no instance slice, so it plans against a
     // renderer that has none of them. This is the state a corpus walk is in
     // between two models.
-    const bare: gpu.RecordState = .{
+    const bare: gpu.renderer.RecordState = .{
         .material_records = &.{},
         .frame_instance_counts = &.{},
         .material_buffer_ready = false,
@@ -232,7 +232,7 @@ test "an empty list with no background asks nothing of the renderer's state" {
         .lightmap_ready = false,
         .bloom_levels = 1,
     };
-    const planned = try gpu.planRecording(bare, .{
+    const planned = try gpu.renderer.planRecording(bare, .{
         .frame_index = 7,
         .batches = &.{},
         .visible = 0,
@@ -245,7 +245,7 @@ test "an empty list with no background asks nothing of the renderer's state" {
 
     // The background is the one draw that needs the environment without needing
     // a batch, and asking for it over an empty list is what says so.
-    try testing.expectError(error.EnvironmentNotConfigured, gpu.planRecording(bare, .{
+    try testing.expectError(error.EnvironmentNotConfigured, gpu.renderer.planRecording(bare, .{
         .frame_index = 7,
         .batches = &.{},
         .visible = 0,
@@ -261,7 +261,7 @@ test "the resolved look is what the post constants are built from" {
     // says that the look the plan resolved is the one its constants carry, and a
     // plan that dropped it would compose a chain it had just recorded at a
     // weight of zero.
-    const lit = try gpu.planRecording(ready, .{
+    const lit = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &.{},
         .visible = 0,
@@ -270,14 +270,14 @@ test "the resolved look is what the post constants are built from" {
         .post = .{},
     });
     const look = lit.look orelse return error.TestExpectedLook;
-    try testing.expectEqual(try gpu.bloomResolve(.{}, ready.bloom_levels), look);
+    try testing.expectEqual(try gpu.bloom.resolve(.{}, ready.bloom_levels), look);
     try testing.expectEqual(look.composite, lit.post_constants.bloom);
     try testing.expect(lit.post_constants.bloom > 0);
 
     // And a frame that asked for no chain composites nothing. Zero here is the
     // weight beside the pipeline that never samples the chain, not a chain
     // scaled to nothing.
-    const dark = try gpu.planRecording(ready, .{
+    const dark = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &.{},
         .visible = 0,
@@ -285,7 +285,7 @@ test "the resolved look is what the post constants are built from" {
         .bloom = null,
         .post = .{},
     });
-    try testing.expectEqual(@as(?gpu.BloomLook, null), dark.look);
+    try testing.expectEqual(@as(?gpu.bloom.Look, null), dark.look);
     try testing.expectEqual(@as(f32, 0), dark.post_constants.bloom);
 }
 
@@ -293,7 +293,7 @@ test "a frame with nothing to draw still resolves the look it was given" {
     // Resolution is not skipped for a trivial frame. If it were, a look the
     // shader cannot evaluate would be reported on whichever later frame first
     // had a batch in it, which is a report against the wrong settings.
-    try testing.expectError(error.InvalidScatter, gpu.planRecording(ready, .{
+    try testing.expectError(error.InvalidScatter, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &.{},
         .visible = 0,
@@ -303,7 +303,7 @@ test "a frame with nothing to draw still resolves the look it was given" {
         .post = .{},
     }));
 
-    try testing.expectError(error.InvalidExposure, gpu.planRecording(ready, .{
+    try testing.expectError(error.InvalidExposure, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &.{},
         .visible = 0,
@@ -314,11 +314,11 @@ test "a frame with nothing to draw still resolves the look it was given" {
 }
 
 test "a plan is refused for state the recording would index without checking" {
-    const drawing = [_]gpu.RecordBatch{batch(0)};
+    const drawing = [_]gpu.renderer.RecordBatch{batch(0)};
 
     var missing_buffer = ready;
     missing_buffer.material_buffer_ready = false;
-    try testing.expectError(error.MaterialBufferNotConfigured, gpu.planRecording(missing_buffer, .{
+    try testing.expectError(error.MaterialBufferNotConfigured, gpu.renderer.planRecording(missing_buffer, .{
         .frame_index = 0,
         .batches = &drawing,
         .visible = drawing.len,
@@ -329,7 +329,7 @@ test "a plan is refused for state the recording would index without checking" {
 
     var missing_environment = ready;
     missing_environment.environment_ready = false;
-    try testing.expectError(error.EnvironmentNotConfigured, gpu.planRecording(missing_environment, .{
+    try testing.expectError(error.EnvironmentNotConfigured, gpu.renderer.planRecording(missing_environment, .{
         .frame_index = 0,
         .batches = &drawing,
         .visible = drawing.len,
@@ -340,7 +340,7 @@ test "a plan is refused for state the recording would index without checking" {
 
     // The frame slot indexes the instance counts, and the count it finds is the
     // bound every batch's instance range is checked against.
-    try testing.expectError(error.FrameIndexOutOfRange, gpu.planRecording(ready, .{
+    try testing.expectError(error.FrameIndexOutOfRange, gpu.renderer.planRecording(ready, .{
         .frame_index = 1,
         .batches = &drawing,
         .visible = drawing.len,
@@ -350,8 +350,8 @@ test "a plan is refused for state the recording would index without checking" {
     }));
 
     // The ordering rule reaches the plan, not just the single-batch check.
-    const out_of_order = [_]gpu.RecordBatch{ batch(2), batch(0) };
-    try testing.expectError(error.SolidBatchAfterBlended, gpu.planRecording(ready, .{
+    const out_of_order = [_]gpu.renderer.RecordBatch{ batch(2), batch(0) };
+    try testing.expectError(error.SolidBatchAfterBlended, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &out_of_order,
         .visible = out_of_order.len,
@@ -364,9 +364,9 @@ test "a plan is refused for state the recording would index without checking" {
 test "the three glTF alpha modes collapse onto the two pipelines" {
     // MASK has no pipeline of its own: a masked fragment either survives the
     // cutoff and behaves exactly like an opaque one or is discarded.
-    try testing.expectEqual(gpu.PipelineMode.solid, gpu.pipelineModeFor(.@"opaque"));
-    try testing.expectEqual(gpu.PipelineMode.solid, gpu.pipelineModeFor(.mask));
-    try testing.expectEqual(gpu.PipelineMode.blended, gpu.pipelineModeFor(.blend));
+    try testing.expectEqual(gpu.pipeline.Mode.solid, gpu.pipeline.modeFor(.@"opaque"));
+    try testing.expectEqual(gpu.pipeline.Mode.solid, gpu.pipeline.modeFor(.mask));
+    try testing.expectEqual(gpu.pipeline.Mode.blended, gpu.pipeline.modeFor(.blend));
 }
 
 test "a mesh draws through the pipeline its own streams call for" {
@@ -376,20 +376,20 @@ test "a mesh draws through the pipeline its own streams call for" {
     // second-UV pipeline is the only one declaring binding 3, so missing it
     // leaves a slot on set 1 sampling zeros.
     try testing.expectEqual(
-        gpu.SceneVariant{ .skinned = false, .uv1 = false, .colour = false },
-        gpu.sceneVariantFor(.{}),
+        gpu.renderer.SceneVariant{ .skinned = false, .uv1 = false, .colour = false },
+        gpu.renderer.sceneVariantFor(.{}),
     );
     try testing.expectEqual(
-        gpu.SceneVariant{ .skinned = true, .uv1 = false, .colour = false },
-        gpu.sceneVariantFor(.{ .skinned = true }),
+        gpu.renderer.SceneVariant{ .skinned = true, .uv1 = false, .colour = false },
+        gpu.renderer.sceneVariantFor(.{ .skinned = true }),
     );
     try testing.expectEqual(
-        gpu.SceneVariant{ .skinned = false, .uv1 = true, .colour = false },
-        gpu.sceneVariantFor(.{ .uv1 = true }),
+        gpu.renderer.SceneVariant{ .skinned = false, .uv1 = true, .colour = false },
+        gpu.renderer.sceneVariantFor(.{ .uv1 = true }),
     );
     try testing.expectEqual(
-        gpu.SceneVariant{ .skinned = true, .uv1 = true, .colour = false },
-        gpu.sceneVariantFor(.{ .skinned = true, .uv1 = true }),
+        gpu.renderer.SceneVariant{ .skinned = true, .uv1 = true, .colour = false },
+        gpu.renderer.sceneVariantFor(.{ .skinned = true, .uv1 = true }),
     );
 }
 
@@ -398,13 +398,13 @@ test "every stream is an axis of the variant, and none masks another" {
     // entry point of its own rather than being carried and ignored: a mesh with
     // the stream draws through a different pipeline from one without.
     try testing.expect(!std.meta.eql(
-        gpu.sceneVariantFor(.{}),
-        gpu.sceneVariantFor(.{ .colour = true }),
+        gpu.renderer.sceneVariantFor(.{}),
+        gpu.renderer.sceneVariantFor(.{ .colour = true }),
     ));
 
     for (0..8) |bits| {
         const streams: res.VertexStreams = @bitCast(@as(u3, @intCast(bits)));
-        const variant = gpu.sceneVariantFor(streams);
+        const variant = gpu.renderer.sceneVariantFor(streams);
         try testing.expectEqual(streams.skinned, variant.skinned);
         try testing.expectEqual(streams.uv1, variant.uv1);
         try testing.expectEqual(streams.colour, variant.colour);
@@ -421,12 +421,12 @@ test "a variant's vertex input declares the second UV stream exactly when it ask
     // different sets of bindings. Which entry point actually reads location 7 is
     // settled against the compiler's reflection in `shader_reflection.zig`; what
     // is checked here is that the input behind it declares the attribute.
-    const uv1_location = gpu.GpuUv1Vertex.attribute_descriptions[0].location;
+    const uv1_location = gpu.vertex.GpuUv1Vertex.attribute_descriptions[0].location;
     for (0..8) |bits| {
         const streams: res.VertexStreams = @bitCast(@as(u3, @intCast(bits)));
-        const declared = gpu.sceneVariantFor(streams).streams();
+        const declared = gpu.renderer.sceneVariantFor(streams).streams();
 
-        const input = gpu.pipelineVertexInput(declared);
+        const input = gpu.pipeline.vertexInput(declared);
         const has_uv1 = for (input.declaredAttributes()) |attribute| {
             if (attribute.location == uv1_location) break true;
         } else false;
@@ -440,8 +440,8 @@ test "every variant and mode lands on its own slot in the pipeline table" {
     // failures it guards against are startup failures on a device and reach no
     // test otherwise: a collision leaves one slot never written, and an index
     // past the end writes off the array.
-    var filled: [gpu.scene_pipeline_count]bool = @splat(false);
-    for ([_]gpu.SceneVariant{
+    var filled: [gpu.renderer.scene_pipeline_count]bool = @splat(false);
+    for ([_]gpu.renderer.SceneVariant{
         .{ .skinned = false, .uv1 = false, .colour = false },
         .{ .skinned = false, .uv1 = false, .colour = true },
         .{ .skinned = false, .uv1 = true, .colour = false },
@@ -451,9 +451,9 @@ test "every variant and mode lands on its own slot in the pipeline table" {
         .{ .skinned = true, .uv1 = true, .colour = false },
         .{ .skinned = true, .uv1 = true, .colour = true },
     }) |variant| {
-        for (gpu.scene_modes) |mode| {
-            const index = gpu.scenePipelineIndex(variant, mode);
-            try testing.expect(index < gpu.scene_pipeline_count);
+        for (gpu.renderer.scene_modes) |mode| {
+            const index = gpu.renderer.scenePipelineIndex(variant, mode);
+            try testing.expect(index < gpu.renderer.scene_pipeline_count);
             try testing.expect(!filled[index]);
             filled[index] = true;
         }
@@ -463,18 +463,18 @@ test "every variant and mode lands on its own slot in the pipeline table" {
     // The table's axis is not the whole enum. The background is a pipeline of
     // its own, and a row of it here would be four more entries that no draw can
     // ask for: `modeFor` maps every glTF alpha mode onto the two above.
-    try testing.expectEqual(@as(usize, 2), gpu.scene_modes.len);
-    for (gpu.scene_modes) |mode| try testing.expect(mode != .background);
+    try testing.expectEqual(@as(usize, 2), gpu.renderer.scene_modes.len);
+    for (gpu.renderer.scene_modes) |mode| try testing.expect(mode != .background);
 }
 
 test "the shaded solid pipeline tests the depth prepass instead of rewriting it" {
-    try testing.expectEqual(gpu.PipelineMode.pretested, gpu.scenePipelineMode(.solid));
-    try testing.expectEqual(gpu.PipelineMode.blended, gpu.scenePipelineMode(.blended));
+    try testing.expectEqual(gpu.pipeline.Mode.pretested, gpu.renderer.scenePipelineMode(.solid));
+    try testing.expectEqual(gpu.pipeline.Mode.blended, gpu.renderer.scenePipelineMode(.blended));
 }
 
 test "only blended scene shading specializes the probe lookup" {
-    try testing.expect(gpu.SceneShading.specializationFor(.solid) == null);
-    const specialization = gpu.SceneShading.specializationFor(.blended) orelse
+    try testing.expect(gpu.renderer.SceneShading.specializationFor(.solid) == null);
+    const specialization = gpu.renderer.SceneShading.specializationFor(.blended) orelse
         return error.MissingSpecialization;
     try testing.expectEqual(@as(u32, 1), specialization.map_entry_count);
     const entry = specialization.p_map_entries.?[0];
@@ -488,13 +488,13 @@ test "only blended scene shading specializes the probe lookup" {
 }
 
 test "every vertex and mask variant lands on its own depth pipeline" {
-    var filled: [gpu.depth_pipeline_count]bool = @splat(false);
+    var filled: [gpu.renderer.depth_pipeline_count]bool = @splat(false);
     for (0..8) |bits| {
         const streams: res.VertexStreams = @bitCast(@as(u3, @intCast(bits)));
-        const variant = gpu.sceneVariantFor(streams);
+        const variant = gpu.renderer.sceneVariantFor(streams);
         for ([_]bool{ false, true }) |masked| {
-            const index = gpu.depthPipelineIndex(variant, masked);
-            try testing.expect(index < gpu.depth_pipeline_count);
+            const index = gpu.renderer.depthPipelineIndex(variant, masked);
+            try testing.expect(index < gpu.renderer.depth_pipeline_count);
             try testing.expect(!filled[index]);
             filled[index] = true;
         }
@@ -511,15 +511,15 @@ test "the four variants take four different slots on the vertex axis" {
     //
     // Which names sit in those slots is the table's property and is checked
     // where the table is authored.
-    var seen: [gpu.scene_variants]bool = @splat(false);
+    var seen: [gpu.renderer.scene_variants]bool = @splat(false);
     for ([_]res.VertexStreams{
         .{},
         .{ .skinned = true },
         .{ .uv1 = true },
         .{ .skinned = true, .uv1 = true },
     }) |streams| {
-        const index = gpu.sceneVariantIndex(gpu.sceneVariantFor(streams));
-        try testing.expect(index < gpu.scene_variants);
+        const index = gpu.renderer.sceneVariantIndex(gpu.renderer.sceneVariantFor(streams));
+        try testing.expect(index < gpu.renderer.scene_variants);
         try testing.expect(!seen[index]);
         seen[index] = true;
     }
@@ -529,7 +529,7 @@ test "a variant's vertex slot is the one its pipeline is built into" {
     // The two indices are one arithmetic, and this is what says so. A vertex
     // entry read out of one order and a pipeline written into another is every
     // draw transformed by the wrong variant with nothing reporting it.
-    for ([_]gpu.SceneVariant{
+    for ([_]gpu.renderer.SceneVariant{
         .{ .skinned = false, .uv1 = false, .colour = false },
         .{ .skinned = false, .uv1 = false, .colour = true },
         .{ .skinned = false, .uv1 = true, .colour = false },
@@ -539,10 +539,10 @@ test "a variant's vertex slot is the one its pipeline is built into" {
         .{ .skinned = true, .uv1 = true, .colour = false },
         .{ .skinned = true, .uv1 = true, .colour = true },
     }) |variant| {
-        for (gpu.scene_modes, 0..) |mode, offset| {
+        for (gpu.renderer.scene_modes, 0..) |mode, offset| {
             try testing.expectEqual(
-                gpu.sceneVariantIndex(variant) * gpu.scene_modes.len + offset,
-                gpu.scenePipelineIndex(variant, mode),
+                gpu.renderer.sceneVariantIndex(variant) * gpu.renderer.scene_modes.len + offset,
+                gpu.renderer.scenePipelineIndex(variant, mode),
             );
         }
     }
@@ -551,8 +551,8 @@ test "a variant's vertex slot is the one its pipeline is built into" {
 test "the plan carries the visible prefix to draw and the whole list to bake" {
     // The two lists a frame records, and the only place the split is checked.
     // Everything after the boundary reaches the bake and nothing else.
-    const all = [_]gpu.RecordBatch{ batch(0), batch(2), batch(0), batch(2) };
-    const planned = try gpu.planRecording(ready, .{
+    const all = [_]gpu.renderer.RecordBatch{ batch(0), batch(2), batch(0), batch(2) };
+    const planned = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &all,
         .visible = 2,
@@ -573,8 +573,8 @@ test "the plan carries the visible prefix to draw and the whole list to bake" {
 }
 
 test "a cascade's casters are a run of each half, and a run past its half is refused" {
-    const all = [_]gpu.RecordBatch{ batch(0), batch(0), batch(2), batch(0), batch(0) };
-    const planned = try gpu.planRecording(ready, .{
+    const all = [_]gpu.renderer.RecordBatch{ batch(0), batch(0), batch(2), batch(0), batch(0) };
+    const planned = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &all,
         .visible = 3,
@@ -588,7 +588,7 @@ test "a cascade's casters are a run of each half, and a run past its half is ref
     try testing.expectEqual(&all[3], &planned.casters[1][0]);
     try testing.expectEqual(@as(usize, 1), planned.casters[1].len);
 
-    try testing.expectError(error.VisibleCountOutOfRange, gpu.planRecording(ready, .{
+    try testing.expectError(error.VisibleCountOutOfRange, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &all,
         .visible = 3,
@@ -603,8 +603,8 @@ test "the layer rule is checked in the visible prefix and not behind it" {
     // A solid batch after a blended one cannot be composited, so the prefix
     // refuses it. Past the boundary the bake writes depth and blends nothing,
     // and the culled half arrives in whatever order culling left it.
-    const behind = [_]gpu.RecordBatch{ batch(0), batch(2), batch(0) };
-    const planned = try gpu.planRecording(ready, .{
+    const behind = [_]gpu.renderer.RecordBatch{ batch(0), batch(2), batch(0) };
+    const planned = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &behind,
         // Only the first batch is on screen, so the blended-then-solid pair sits
@@ -619,7 +619,7 @@ test "the layer rule is checked in the visible prefix and not behind it" {
     // The same list with the boundary moved past the offending pair is refused,
     // which is what says the rule is about the prefix and not about the order
     // the batches happen to be in.
-    try testing.expectError(error.SolidBatchAfterBlended, gpu.planRecording(ready, .{
+    try testing.expectError(error.SolidBatchAfterBlended, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &behind,
         .visible = behind.len,
@@ -633,8 +633,8 @@ test "a culled batch is still checked for what the bake indexes" {
     // The bake reads a material record for every caster and addresses the same
     // instance ring, so being off screen exempts a batch from the layer rule and
     // from nothing else.
-    const unconfigured = [_]gpu.RecordBatch{ batch(0), batch(1) };
-    try testing.expectError(error.MaterialNotConfigured, gpu.planRecording(ready, .{
+    const unconfigured = [_]gpu.renderer.RecordBatch{ batch(0), batch(1) };
+    try testing.expectError(error.MaterialNotConfigured, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &unconfigured,
         .visible = 1,
@@ -643,9 +643,9 @@ test "a culled batch is still checked for what the bake indexes" {
         .post = .{},
     }));
 
-    var past_the_ring = [_]gpu.RecordBatch{ batch(0), batch(0) };
+    var past_the_ring = [_]gpu.renderer.RecordBatch{ batch(0), batch(0) };
     past_the_ring[1].first_instance = 4;
-    try testing.expectError(error.InstanceRangeOutOfBounds, gpu.planRecording(ready, .{
+    try testing.expectError(error.InstanceRangeOutOfBounds, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &past_the_ring,
         .visible = 1,
@@ -659,8 +659,8 @@ test "the background is placed against the visible count and not the list length
     // The background sits between the layers of the pass that draws it, and that
     // pass ends at the boundary. Placing it at the end of the whole list would
     // put it behind batches no camera pass records.
-    const solid_then_culled = [_]gpu.RecordBatch{ batch(0), batch(0), batch(0) };
-    const planned = try gpu.planRecording(ready, .{
+    const solid_then_culled = [_]gpu.renderer.RecordBatch{ batch(0), batch(0), batch(0) };
+    const planned = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &solid_then_culled,
         .visible = 1,
@@ -673,8 +673,8 @@ test "the background is placed against the visible count and not the list length
 }
 
 test "a visible count past the list is refused" {
-    const drawn = [_]gpu.RecordBatch{batch(0)};
-    try testing.expectError(error.VisibleCountOutOfRange, gpu.planRecording(ready, .{
+    const drawn = [_]gpu.renderer.RecordBatch{batch(0)};
+    try testing.expectError(error.VisibleCountOutOfRange, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &drawn,
         .visible = drawn.len + 1,
@@ -687,14 +687,14 @@ test "a visible count past the list is refused" {
 test "a range is checked against the mesh's indices and vertices" {
     // Thirty indices over twelve vertices. Two ranges that tile both exactly,
     // and an empty one at the very end, which draws nothing and reads nothing.
-    try gpu.validateDrawRanges(30, 12, &.{
+    try gpu.renderer.validateDrawRanges(30, 12, &.{
         .{ .first_index = 0, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
         .{ .first_index = 6, .index_count = 24, .vertex_offset = 4, .vertex_count = 8 },
         .{ .first_index = 30, .index_count = 0, .vertex_offset = 12, .vertex_count = 0 },
     });
-    try gpu.validateDrawRanges(0, 0, &.{});
+    try gpu.renderer.validateDrawRanges(0, 0, &.{});
 
-    const past = [_]gpu.DrawRange{
+    const past = [_]gpu.renderer.DrawRange{
         // One index past the end.
         .{ .first_index = 25, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
         // One vertex past the end.
@@ -713,11 +713,11 @@ test "a range is checked against the mesh's indices and vertices" {
         .{ .first_index = 0, .index_count = 6, .vertex_offset = 12, .vertex_count = 0 },
     };
     for (past) |range|
-        try testing.expectError(error.DrawRangeOutOfMesh, gpu.validateDrawRanges(30, 12, &.{range}));
+        try testing.expectError(error.DrawRangeOutOfMesh, gpu.renderer.validateDrawRanges(30, 12, &.{range}));
 
     // A mesh drawn without indices has nothing for a range to be a window of,
     // whatever the range says.
-    try testing.expectError(error.DrawRangeWithoutIndices, gpu.validateDrawRanges(0, 12, &.{
+    try testing.expectError(error.DrawRangeWithoutIndices, gpu.renderer.validateDrawRanges(0, 12, &.{
         .{ .first_index = 0, .index_count = 0, .vertex_offset = 0, .vertex_count = 0 },
     }));
 }
@@ -728,19 +728,19 @@ var ranged_mesh: gpu.Mesh = undefined;
 test "a plan checks the ranges of every batch, the bake's included" {
     ranged_mesh.index_count = 30;
     ranged_mesh.vertex_count = 12;
-    const inside = [_]gpu.DrawRange{
+    const inside = [_]gpu.renderer.DrawRange{
         .{ .first_index = 0, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
         .{ .first_index = 6, .index_count = 24, .vertex_offset = 4, .vertex_count = 8 },
     };
-    const outside = [_]gpu.DrawRange{
+    const outside = [_]gpu.renderer.DrawRange{
         .{ .first_index = 0, .index_count = 6, .vertex_offset = 0, .vertex_count = 4 },
         .{ .first_index = 27, .index_count = 6, .vertex_offset = 4, .vertex_count = 8 },
     };
 
-    var drawn = [_]gpu.RecordBatch{ batch(0), batch(0) };
+    var drawn = [_]gpu.renderer.RecordBatch{ batch(0), batch(0) };
     drawn[0].mesh = &ranged_mesh;
     drawn[0].ranges = &inside;
-    const planned = try gpu.planRecording(ready, .{
+    const planned = try gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &drawn,
         .visible = 1,
@@ -753,7 +753,7 @@ test "a plan checks the ranges of every batch, the bake's included" {
     // The second range reaches past the indices. Refused in view, and refused
     // behind the boundary too: the bake draws every batch, ranges and all.
     drawn[0].ranges = &outside;
-    try testing.expectError(error.DrawRangeOutOfMesh, gpu.planRecording(ready, .{
+    try testing.expectError(error.DrawRangeOutOfMesh, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &drawn,
         .visible = 1,
@@ -764,7 +764,7 @@ test "a plan checks the ranges of every batch, the bake's included" {
     drawn[0].ranges = &.{};
     drawn[1].mesh = &ranged_mesh;
     drawn[1].ranges = &outside;
-    try testing.expectError(error.DrawRangeOutOfMesh, gpu.planRecording(ready, .{
+    try testing.expectError(error.DrawRangeOutOfMesh, gpu.renderer.planRecording(ready, .{
         .frame_index = 0,
         .batches = &drawn,
         .visible = 1,

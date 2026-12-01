@@ -236,9 +236,9 @@ fn normalise(direction: Vec3, fallback: Vec3) Vec3 {
 // in two's complement.
 //
 // The clamp is also what makes the conversion below defined for any input.
-// Measured on 0.16: std.math.clamp is @max(lower, @min(val, upper)), and Zig's
-// @min and @max return the operand that is not NaN, so clamp(NaN, -1, 1) is 1
-// rather than NaN. Without that, @intFromFloat would be undefined behaviour in
+// std.math.clamp is @max(lower, @min(val, upper)) (std/math.zig, `clamp`), and
+// @min and @max return the operand that is not NaN (measured on 0.17.1), so
+// clamp(NaN, -1, 1) is 1 rather than NaN. Without that, @intFromFloat would be undefined behaviour in
 // the shipping build on asset data nobody validated.
 fn packSnorm(comptime bits: u5, value: f32) u32 {
     const scale: f32 = @floatFromInt((@as(i32, 1) << (bits - 1)) - 1);

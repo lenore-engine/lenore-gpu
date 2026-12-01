@@ -168,9 +168,9 @@ fn put64(bytes: []u8, offset: usize, value: u64) void {
 
 test "a valid file yields an ascending mip chain" {
     const bytes = validFile();
-    const file = try gpu.parseKtx2(&bytes);
+    const file = try gpu.ktx2.parse(&bytes);
 
-    try testing.expectEqual(gpu.Ktx2Kind.texture_2d, file.kind);
+    try testing.expectEqual(gpu.ktx2.Kind.texture_2d, file.kind);
     try testing.expectEqual(@as(u32, 1), file.face_count);
     try testing.expectEqual(@as(u32, 4), file.width);
     try testing.expectEqual(@as(u32, 4), file.height);
@@ -197,34 +197,34 @@ test "a valid file yields an ascending mip chain" {
 test "the identifier gates everything" {
     var bytes = validFile();
     bytes[0] = 0;
-    try testing.expectError(error.InvalidIdentifier, gpu.parseKtx2(&bytes));
+    try testing.expectError(error.InvalidIdentifier, gpu.ktx2.parse(&bytes));
 
-    try testing.expect(!gpu.isKtx2(bytes[0..4]));
-    try testing.expect(gpu.isKtx2(validFile()[0..12]));
-    try testing.expectError(error.InvalidIdentifier, gpu.parseKtx2(validFile()[0..40]));
+    try testing.expect(!gpu.ktx2.isKtx2(bytes[0..4]));
+    try testing.expect(gpu.ktx2.isKtx2(validFile()[0..12]));
+    try testing.expectError(error.InvalidIdentifier, gpu.ktx2.parse(validFile()[0..40]));
 }
 
 test "unsupported formats and container features are refused" {
     {
         var bytes = validFile();
         put32(&bytes, 12, 37); // r8g8b8a8_unorm, in no accepted row
-        try testing.expectError(error.UnsupportedFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.UnsupportedFormat, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         put32(&bytes, 16, 4); // typeSize, meaningless for a block format
-        try testing.expectError(error.UnsupportedFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.UnsupportedFormat, gpu.ktx2.parse(&bytes));
     }
     {
         // The float format's typeSize is its channel size, not one.
         var bytes = validCubeFile();
         put32(&bytes, 16, 1);
-        try testing.expectError(error.UnsupportedFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.UnsupportedFormat, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         put32(&bytes, 44, 1); // BasisLZ supercompression
-        try testing.expectError(error.UnsupportedSupercompression, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.UnsupportedSupercompression, gpu.ktx2.parse(&bytes));
     }
     for ([_]struct { usize, u32 }{
         .{ 28, 1 }, // pixelDepth: a 3D image
@@ -234,7 +234,7 @@ test "unsupported formats and container features are refused" {
     }) |patch| {
         var bytes = validFile();
         put32(&bytes, patch[0], patch[1]);
-        try testing.expectError(error.UnsupportedLayout, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.UnsupportedLayout, gpu.ktx2.parse(&bytes));
     }
 }
 
@@ -242,23 +242,23 @@ test "the mip chain must be complete and within the cap" {
     {
         var bytes = validFile();
         put32(&bytes, 40, 0);
-        try testing.expectError(error.MissingMipChain, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.MissingMipChain, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         put32(&bytes, 40, 17);
-        try testing.expectError(error.TooManyLevels, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.TooManyLevels, gpu.ktx2.parse(&bytes));
     }
     {
         // Two levels for a 4x4 image: the 1x1 level is missing.
         var bytes = validFile();
         put32(&bytes, 40, 2);
-        try testing.expectError(error.InvalidMipChain, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidMipChain, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         put32(&bytes, 20, 0);
-        try testing.expectError(error.InvalidDimensions, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidDimensions, gpu.ktx2.parse(&bytes));
     }
 }
 
@@ -266,46 +266,46 @@ test "the data format descriptor must match the format field" {
     {
         var bytes = validFile();
         put32(&bytes, 52, 0); // no descriptor at all
-        try testing.expectError(error.InvalidDataFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidDataFormat, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         bytes[dfd_offset + 12] = 132; // BC5 model in a BC7 file
-        try testing.expectError(error.InvalidDataFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidDataFormat, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         bytes[dfd_offset + 14] = 1; // linear transfer in an sRGB file
-        try testing.expectError(error.InvalidDataFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidDataFormat, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         bytes[dfd_offset + 16] = 4; // a 5x4 texel block
-        try testing.expectError(error.InvalidDataFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidDataFormat, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         bytes[dfd_offset + 20] = 8; // eight bytes per block
-        try testing.expectError(error.InvalidDataFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidDataFormat, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         put16(&bytes, dfd_offset + 10, dfd_length); // block size disagrees with the total
-        try testing.expectError(error.InvalidDataFormat, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidDataFormat, gpu.ktx2.parse(&bytes));
     }
 }
 
 test "a level whose length is not its block count is refused" {
     var bytes = validFile();
     put64(&bytes, index_offset + 8, 32); // base level claims two blocks
-    try testing.expectError(error.InvalidLevel, gpu.parseKtx2(&bytes));
+    try testing.expectError(error.InvalidLevel, gpu.ktx2.parse(&bytes));
 }
 
 test "a level offset must be block aligned and gapless" {
     {
         var bytes = validFile();
         put64(&bytes, index_offset, 225); // base level off the block grid
-        try testing.expectError(error.InvalidLevel, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidLevel, gpu.ktx2.parse(&bytes));
     }
     {
         // A gap: every level shifted up by one block leaves the file short.
@@ -314,14 +314,14 @@ test "a level offset must be block aligned and gapless" {
             const entry = index_offset + level * 24;
             put64(&bytes, entry, smallest_level_offset + (2 - level) * level_bytes + 16);
         }
-        try testing.expectError(error.Truncated, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.Truncated, gpu.ktx2.parse(&bytes));
     }
     {
         // In range but not where the packing rule puts it.
         var bytes = validFile();
         put64(&bytes, index_offset + 2 * 24, 208);
         put64(&bytes, index_offset + 24, 192);
-        try testing.expectError(error.InvalidLevel, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.InvalidLevel, gpu.ktx2.parse(&bytes));
     }
 }
 
@@ -331,12 +331,12 @@ test "level data may not overlap the metadata or another level" {
         // Block aligned and inside the descriptor's range, so the overlap check
         // is what has to catch it rather than the alignment check.
         put64(&bytes, index_offset + 2 * 24, 160);
-        try testing.expectError(error.OverlappingData, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.OverlappingData, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         put64(&bytes, index_offset + 24, 192); // two levels on the same block
-        try testing.expectError(error.OverlappingData, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.OverlappingData, gpu.ktx2.parse(&bytes));
     }
 }
 
@@ -350,20 +350,20 @@ test "metadata sections may not overlap the index, the descriptor or a level" {
         var bytes = validFile();
         put32(&bytes, 56, dfd_offset);
         put32(&bytes, 60, dfd_length);
-        try testing.expectError(error.OverlappingData, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.OverlappingData, gpu.ktx2.parse(&bytes));
     }
     {
         var bytes = validFile();
         put64(&bytes, 64, dfd_offset);
         put64(&bytes, 72, dfd_length);
-        try testing.expectError(error.OverlappingData, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.OverlappingData, gpu.ktx2.parse(&bytes));
     }
     {
         // Key/value data over the level index.
         var bytes = validFile();
         put32(&bytes, 56, index_offset);
         put32(&bytes, 60, 24);
-        try testing.expectError(error.OverlappingData, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.OverlappingData, gpu.ktx2.parse(&bytes));
     }
     {
         // Supercompression global data over the key/value data.
@@ -372,14 +372,14 @@ test "metadata sections may not overlap the index, the descriptor or a level" {
         put32(&bytes, 60, 4);
         put64(&bytes, 64, dfd_offset + dfd_length);
         put64(&bytes, 72, 4);
-        try testing.expectError(error.OverlappingData, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.OverlappingData, gpu.ktx2.parse(&bytes));
     }
     {
         // A section reaching past the end is truncated rather than overlapping.
         var bytes = validFile();
         put32(&bytes, 56, file_size - 4);
         put32(&bytes, 60, 64);
-        try testing.expectError(error.Truncated, gpu.parseKtx2(&bytes));
+        try testing.expectError(error.Truncated, gpu.ktx2.parse(&bytes));
     }
 }
 
@@ -390,7 +390,7 @@ test "metadata in the padding does not disturb the level layout" {
     put32(&bytes, 56, dfd_offset + dfd_length);
     put32(&bytes, 60, 12);
 
-    const file = try gpu.parseKtx2(&bytes);
+    const file = try gpu.ktx2.parse(&bytes);
     try testing.expectEqual(@as(usize, 3), file.level_count);
     try testing.expectEqual(@as(u64, 224), file.levels()[0].byte_offset);
 }
@@ -398,14 +398,14 @@ test "metadata in the padding does not disturb the level layout" {
 test "a level range outside the file is refused" {
     var bytes = validFile();
     put64(&bytes, index_offset, 240); // starts exactly at the end
-    try testing.expectError(error.Truncated, gpu.parseKtx2(&bytes));
+    try testing.expectError(error.Truncated, gpu.ktx2.parse(&bytes));
 }
 
 test "a cube map's level spans six faces" {
     const bytes = validCubeFile();
-    const file = try gpu.parseKtx2(&bytes);
+    const file = try gpu.ktx2.parse(&bytes);
 
-    try testing.expectEqual(gpu.Ktx2Kind.cube, file.kind);
+    try testing.expectEqual(gpu.ktx2.Kind.cube, file.kind);
     try testing.expectEqual(@as(u32, 6), file.face_count);
     try testing.expectEqual(@as(u32, 2), file.width);
     try testing.expectEqual(@as(u32, 2), file.height);
@@ -438,33 +438,33 @@ test "a cube map may carry fewer levels than its extent allows" {
     put64(&bytes, cube_index_offset + 16, 192);
     writePlaceholderDescriptor(&bytes, 104);
 
-    const file = try gpu.parseKtx2(&bytes);
+    const file = try gpu.ktx2.parse(&bytes);
     try testing.expectEqual(@as(usize, 1), file.level_count);
     try testing.expectEqual(@as(u64, 192), file.levels()[0].byte_length);
 
     // More levels than the extent can halve into is still a broken file.
     var too_many = validCubeFile();
     put32(&too_many, 40, 3);
-    try testing.expectError(error.InvalidMipChain, gpu.parseKtx2(&too_many));
+    try testing.expectError(error.InvalidMipChain, gpu.ktx2.parse(&too_many));
 }
 
 test "a cube map must be square" {
     var bytes = validCubeFile();
     put32(&bytes, 24, 4); // pixelHeight, leaving a 2x4 cube
-    try testing.expectError(error.InvalidDimensions, gpu.parseKtx2(&bytes));
+    try testing.expectError(error.InvalidDimensions, gpu.ktx2.parse(&bytes));
 }
 
 // A block-compressed file aligns its levels to sixteen bytes and an eight-byte
 // texel format to eight. Carrying one constant for both silently refuses every
 // real environment, so the fixture pins the smaller one.
 test "an uncompressed level aligns to its texel, not to a block" {
-    const file = try gpu.parseKtx2(&validCubeFile());
+    const file = try gpu.ktx2.parse(&validCubeFile());
     try testing.expectEqual(@as(u64, 168), file.levels()[1].byte_offset);
     try testing.expectEqual(@as(u64, 8), file.levels()[1].byte_offset % 16);
 
     var misaligned = validCubeFile();
     put64(&misaligned, cube_index_offset + 24, 172);
-    try testing.expectError(error.InvalidLevel, gpu.parseKtx2(&misaligned));
+    try testing.expectError(error.InvalidLevel, gpu.ktx2.parse(&misaligned));
 }
 
 // The placeholder descriptor is accepted only where the table says the format
@@ -473,19 +473,19 @@ test "an uncompressed level aligns to its texel, not to a block" {
 test "the placeholder descriptor does not excuse a block-compressed file" {
     var bytes = validFile();
     writePlaceholderDescriptor(&bytes, dfd_offset);
-    try testing.expectError(error.InvalidDataFormat, gpu.parseKtx2(&bytes));
+    try testing.expectError(error.InvalidDataFormat, gpu.ktx2.parse(&bytes));
 }
 
 test "a cube map's level length counts every face" {
     var bytes = validCubeFile();
     put64(&bytes, cube_index_offset + 8, 32); // the base level as if it held one face
-    try testing.expectError(error.InvalidLevel, gpu.parseKtx2(&bytes));
+    try testing.expectError(error.InvalidLevel, gpu.ktx2.parse(&bytes));
 }
 
 // An uploader reserves the whole chain as one block and computes each level's
 // offset relative to it, so the block has to be reserved at this alignment or
 // every level inside it is misaligned by the same amount.
 test "the file reports the alignment its own levels were placed on" {
-    try testing.expectEqual(@as(u64, 16), (try gpu.parseKtx2(&validFile())).level_alignment);
-    try testing.expectEqual(@as(u64, 8), (try gpu.parseKtx2(&validCubeFile())).level_alignment);
+    try testing.expectEqual(@as(u64, 16), (try gpu.ktx2.parse(&validFile())).level_alignment);
+    try testing.expectEqual(@as(u64, 8), (try gpu.ktx2.parse(&validCubeFile())).level_alignment);
 }

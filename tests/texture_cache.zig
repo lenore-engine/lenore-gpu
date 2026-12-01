@@ -97,33 +97,33 @@ test "the raw acquisition path is reached by the compiler" {
 // nothing but this mapping ties them together. A swap compiles, creates a 2D
 // image for a cube file, and fails only at the descriptor write on a device.
 test "a container kind maps to the image shape of the same name" {
-    try testing.expectEqual(gpu.ImageShape.texture_2d, gpu.ktx2ImageShape(.texture_2d));
-    try testing.expectEqual(gpu.ImageShape.cube, gpu.ktx2ImageShape(.cube));
+    try testing.expectEqual(gpu.image.Shape.texture_2d, gpu.texture_cache.imageShape(.texture_2d));
+    try testing.expectEqual(gpu.image.Shape.cube, gpu.texture_cache.imageShape(.cube));
 }
 
 // The fallback's shape decides which sampler declaration it can stand in for.
 // A cube fallback created as a 2D image compiles, uploads and then fails at the
 // descriptor write, naming the binding rather than the fallback.
 test "only the environment fallback is a cube, and it is linear" {
-    for ([_]gpu.TextureFallback{ .white, .metallic_roughness, .normal, .black, .directional }) |kind|
-        try testing.expectEqual(gpu.ImageShape.texture_2d, kind.shape());
-    try testing.expectEqual(gpu.ImageShape.cube, gpu.TextureFallback.black_cube.shape());
+    for ([_]gpu.texture_cache.Fallback{ .white, .metallic_roughness, .normal, .black, .directional }) |kind|
+        try testing.expectEqual(gpu.image.Shape.texture_2d, kind.shape());
+    try testing.expectEqual(gpu.image.Shape.cube, gpu.texture_cache.Fallback.black_cube.shape());
 
     // Radiance is linear. Black hides the difference, so nothing but this test
     // holds the format to what the data means.
-    try testing.expectEqual(vk.Format.r8g8b8a8_unorm, gpu.TextureFallback.black_cube.format());
-    try testing.expectEqual(vk.Format.r8g8b8a8_srgb, gpu.TextureFallback.white.format());
-    try testing.expectEqual(vk.Format.r8g8b8a8_unorm, gpu.TextureFallback.normal.format());
+    try testing.expectEqual(vk.Format.r8g8b8a8_unorm, gpu.texture_cache.Fallback.black_cube.format());
+    try testing.expectEqual(vk.Format.r8g8b8a8_srgb, gpu.texture_cache.Fallback.white.format());
+    try testing.expectEqual(vk.Format.r8g8b8a8_unorm, gpu.texture_cache.Fallback.normal.format());
     try testing.expectEqual(
         vk.Format.a2b10g10r10_unorm_pack32,
-        gpu.TextureFallback.directional.format(),
+        gpu.texture_cache.Fallback.directional.format(),
     );
 }
 
 test "one resident image binds under two samplers without a second reference" {
     // Asymmetric on purpose: equal extents would pass a bind that swapped them,
     // and a mip count of one would pass a bind that dropped it.
-    const resident: gpu.ResidentTexture = .{
+    const resident: gpu.texture_cache.Resident = .{
         .view = @fromBackingInt(@intCast(0x1234)),
         .width = 640,
         .height = 480,

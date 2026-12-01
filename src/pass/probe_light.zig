@@ -17,8 +17,8 @@ const Allocator = std.mem.Allocator;
 
 // The probe field's light at half the target's resolution, between the depth
 // prepass and the shaded pass. Reading eight probes per pixel cost the main
-// pass 1.8 ms of its 4.7 on Reclaim's base at 1920x1200 (measured
-// 2026-10-20); the field's light is smooth, so a quarter of the pixels look
+// pass 1.8 ms of its 4.7 in a furnished interior at 1920x1200 on a Radeon
+// 780M; the field's light is smooth, so a quarter of the pixels look
 // it up and the main pass upsamples by distance.
 //
 // This owns the two half-resolution images, a sampler, one descriptor set and

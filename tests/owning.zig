@@ -1,5 +1,5 @@
 const std = @import("std");
-const OwningStorage = @import("lenore-gpu").OwningStorage;
+const OwningStorage = @import("lenore-gpu").owning.OwningStorage;
 
 const testing = std.testing;
 

@@ -14,12 +14,12 @@ const gpu = @import("lenore-gpu");
 // Anything here that gains a test which actually calls it should lose its line.
 
 test "the device-facing surface is compiled" {
-    _ = &gpu.AtmospherePass.init;
-    _ = &gpu.AtmospherePass.deinit;
-    _ = &gpu.AtmospherePass.bound;
-    _ = &gpu.AtmospherePass.relight;
-    _ = &gpu.AtmospherePass.record;
-    _ = &gpu.AtmospherePass.recordReadback;
+    _ = &gpu.atmosphere.AtmospherePass.init;
+    _ = &gpu.atmosphere.AtmospherePass.deinit;
+    _ = &gpu.atmosphere.AtmospherePass.bound;
+    _ = &gpu.atmosphere.AtmospherePass.relight;
+    _ = &gpu.atmosphere.AtmospherePass.record;
+    _ = &gpu.atmosphere.AtmospherePass.recordReadback;
     _ = &gpu.Renderer.setAtmosphere;
     _ = &gpu.Renderer.relightSky;
     _ = &gpu.Renderer.relightMoon;
@@ -27,30 +27,30 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.setAirglow;
     _ = &gpu.Renderer.recordSky;
     _ = &gpu.Renderer.recordSkyReadback;
-    _ = &gpu.Motion.create;
-    _ = &gpu.Motion.writeResult;
-    _ = &gpu.GpuTimer.init;
-    _ = &gpu.GpuTimer.deinit;
-    _ = &gpu.GpuTimer.reset;
-    _ = &gpu.GpuTimer.write;
-    _ = &gpu.GpuTimer.read;
+    _ = &gpu.motion.create;
+    _ = &gpu.motion.writeResult;
+    _ = &gpu.timing.GpuTimer.init;
+    _ = &gpu.timing.GpuTimer.deinit;
+    _ = &gpu.timing.GpuTimer.reset;
+    _ = &gpu.timing.GpuTimer.write;
+    _ = &gpu.timing.GpuTimer.read;
 
     // Both need a device and a pipeline created with the capture flag, so
     // nothing here can call them.
-    _ = &gpu.pipelineExecutables;
-    _ = &gpu.pipelineStatistics;
+    _ = &gpu.pipeline.executables;
+    _ = &gpu.pipeline.statistics;
 
     _ = &gpu.Context.init;
     _ = &gpu.Context.deinit;
     _ = &gpu.Context.deviceName;
     _ = &gpu.Context.waitIdle;
-    _ = &gpu.validationErrorCount;
+    _ = &gpu.context.validationErrorCount;
 
     _ = &gpu.Surface.init;
     _ = &gpu.Surface.deinit;
 
     _ = &gpu.Swapchain.init;
-    _ = &gpu.PostPass.beginCleared;
+    _ = &gpu.post.beginCleared;
     _ = &gpu.Swapchain.deinit;
     _ = &gpu.Swapchain.recreate;
     _ = &gpu.Swapchain.acquireNextImage;
@@ -71,14 +71,14 @@ test "the device-facing surface is compiled" {
     _ = &gpu.MemoryAllocator.trim;
     _ = &gpu.MemoryAllocator.liveBlockCount;
 
-    _ = &gpu.recordBottomLevelAcceleration;
-    _ = &gpu.recordBottomLevelAccelerationBoxes;
-    _ = &gpu.recordTopLevelAcceleration;
-    _ = &gpu.AccelerationStructure.deinit;
-    _ = &gpu.AccelerationStructure.deviceAddress;
-    _ = &gpu.AccelerationStructure.size;
-    _ = &gpu.PendingAccelerationBuild.finish;
-    _ = &gpu.PendingAccelerationBuild.deinit;
+    _ = &gpu.acceleration.recordBottomLevel;
+    _ = &gpu.acceleration.recordBottomLevelBoxes;
+    _ = &gpu.acceleration.recordTopLevel;
+    _ = &gpu.acceleration.AccelerationStructure.deinit;
+    _ = &gpu.acceleration.AccelerationStructure.deviceAddress;
+    _ = &gpu.acceleration.AccelerationStructure.size;
+    _ = &gpu.acceleration.PendingBuild.finish;
+    _ = &gpu.acceleration.PendingBuild.deinit;
 
     _ = &gpu.Buffer.init;
     _ = &gpu.Buffer.deinit;
@@ -88,7 +88,7 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Buffer.describe;
     _ = &gpu.Buffer.recordCopyFrom;
 
-    const acceleration_bindings = [_]gpu.DescriptorBinding{
+    const acceleration_bindings = [_]gpu.descriptors.Binding{
         .{
             .slot = 0,
             .name = "scene",
@@ -96,8 +96,8 @@ test "the device-facing surface is compiled" {
             .stages = .{ .compute_bit = true },
         },
     };
-    const AccelerationSets = gpu.DescriptorSets(&acceleration_bindings);
-    _ = &gpu.DescriptorAccelerationSource.one;
+    const AccelerationSets = gpu.descriptors.Sets(&acceleration_bindings);
+    _ = &gpu.descriptors.AccelerationSource.one;
     _ = &AccelerationSets.accelerationWrites;
     _ = &AccelerationSets.writeAccelerationStructures;
 
@@ -136,25 +136,25 @@ test "the device-facing surface is compiled" {
     // what is left here is the concrete union: every variant destroys through a
     // device, and the dispatch is compiled nowhere else in this suite. A variant
     // added without a `deinit` fails at this line.
-    _ = &gpu.RetiredResource.deinit;
-    _ = &gpu.ResourceRetirement.init;
-    _ = &gpu.ResourceRetirement.deinit;
-    _ = &gpu.ResourceRetirement.beginFrame;
-    _ = &gpu.ResourceRetirement.retire;
+    _ = &gpu.retirement.Resource.deinit;
+    _ = &gpu.retirement.ResourceRetirement.init;
+    _ = &gpu.retirement.ResourceRetirement.deinit;
+    _ = &gpu.retirement.ResourceRetirement.beginFrame;
+    _ = &gpu.retirement.ResourceRetirement.retire;
     // The degradation the two release paths share. Its fallback drains a device,
     // so nothing host-side reaches it.
-    _ = &gpu.retireOrDestroy;
+    _ = &gpu.retirement.retireOrDestroy;
 
-    _ = &gpu.SamplerCache.init;
-    _ = &gpu.SamplerCache.deinit;
-    _ = &gpu.SamplerCache.get;
-    _ = &gpu.SamplerCache.count;
+    _ = &gpu.sampler.SamplerCache.init;
+    _ = &gpu.sampler.SamplerCache.deinit;
+    _ = &gpu.sampler.SamplerCache.get;
+    _ = &gpu.sampler.SamplerCache.count;
 
-    _ = &gpu.MaterialStorage.init;
-    _ = &gpu.MaterialStorage.deinit;
-    _ = &gpu.MaterialStorage.upload;
-    _ = &gpu.MaterialStorage.byteSize;
-    _ = &gpu.MaterialStorage.descriptor;
+    _ = &gpu.materials.MaterialStorage.init;
+    _ = &gpu.materials.MaterialStorage.deinit;
+    _ = &gpu.materials.MaterialStorage.upload;
+    _ = &gpu.materials.MaterialStorage.byteSize;
+    _ = &gpu.materials.MaterialStorage.descriptor;
 
     _ = &gpu.Mesh.deinit;
     _ = &gpu.Mesh.bind;
@@ -163,174 +163,174 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.beginPost;
     _ = &gpu.Renderer.endPost;
 
-    _ = &gpu.UiPass.init;
-    _ = &gpu.UiPass.deinit;
-    _ = &gpu.UiPass.storage;
-    _ = &gpu.UiPass.record;
-    _ = &gpu.UiRegistry.init;
-    _ = &gpu.UiRegistry.deinit;
-    _ = &gpu.UiRegistry.add;
-    _ = &gpu.UiRegistry.remove;
-    _ = &gpu.UiRegistry.resolve;
-    _ = &gpu.UiRegistry.count;
+    _ = &gpu.ui.UiPass.init;
+    _ = &gpu.ui.UiPass.deinit;
+    _ = &gpu.ui.UiPass.storage;
+    _ = &gpu.ui.UiPass.record;
+    _ = &gpu.ui.Registry.init;
+    _ = &gpu.ui.Registry.deinit;
+    _ = &gpu.ui.Registry.add;
+    _ = &gpu.ui.Registry.remove;
+    _ = &gpu.ui.Registry.resolve;
+    _ = &gpu.ui.Registry.count;
 
-    _ = &gpu.MorphPass.init;
-    _ = &gpu.MorphPass.deinit;
-    _ = &gpu.MorphPass.register;
-    _ = &gpu.MorphPass.registrationCount;
-    _ = &gpu.MorphPass.reset;
-    _ = &gpu.MorphPass.writeWeights;
-    _ = &gpu.MorphPass.vertexSource;
-    _ = &gpu.MorphPass.record;
-    _ = &gpu.MorphPass.descriptorSetLayout;
+    _ = &gpu.morph.MorphPass.init;
+    _ = &gpu.morph.MorphPass.deinit;
+    _ = &gpu.morph.MorphPass.register;
+    _ = &gpu.morph.MorphPass.registrationCount;
+    _ = &gpu.morph.MorphPass.reset;
+    _ = &gpu.morph.MorphPass.writeWeights;
+    _ = &gpu.morph.MorphPass.vertexSource;
+    _ = &gpu.morph.MorphPass.record;
+    _ = &gpu.morph.MorphPass.descriptorSetLayout;
 
-    _ = &gpu.ProbeField.init;
-    _ = &gpu.ProbeField.deinit;
-    _ = &gpu.ProbeField.settle;
-    _ = &gpu.ProbeField.inspectRays;
-    _ = &gpu.ProbeField.inspectCoefficients;
-    _ = &gpu.ProbeField.prepare;
-    _ = &gpu.ProbeField.abandon;
-    _ = &gpu.ProbeField.recordPreparation;
-    _ = &gpu.ProbeField.recordShown;
-    _ = &gpu.ProbeField.shBuffer;
-    _ = &gpu.ProbeField.momentBuffer;
+    _ = &gpu.probes.ProbeField.init;
+    _ = &gpu.probes.ProbeField.deinit;
+    _ = &gpu.probes.ProbeField.settle;
+    _ = &gpu.probes.ProbeField.inspectRays;
+    _ = &gpu.probes.ProbeField.inspectCoefficients;
+    _ = &gpu.probes.ProbeField.prepare;
+    _ = &gpu.probes.ProbeField.abandon;
+    _ = &gpu.probes.ProbeField.recordPreparation;
+    _ = &gpu.probes.ProbeField.recordShown;
+    _ = &gpu.probes.ProbeField.shBuffer;
+    _ = &gpu.probes.ProbeField.momentBuffer;
 
-    _ = &gpu.ScreenShadowPass.init;
-    _ = &gpu.ScreenShadowPass.deinit;
-    _ = &gpu.ScreenShadowPass.recreate;
-    _ = &gpu.ScreenShadowPass.record;
-    _ = &gpu.ScreenShadowPass.writeResult;
-    _ = &gpu.Frame3D.Targets.init;
-    _ = &gpu.Frame3D.Targets.deinit;
-    _ = &gpu.Frame3D.Targets.resize;
-    _ = &gpu.Frame3D.Targets.colourFormat;
-    _ = &gpu.Frame3D.Targets.mainFormats;
-    _ = &gpu.Frame3D.Targets.depthFormat;
-    _ = &gpu.Frame3D.FrameSet.init;
-    _ = &gpu.Frame3D.FrameSet.deinit;
-    _ = &gpu.Frame3D.FrameSet.capacity;
-    _ = &gpu.Frame3D.FrameSet.update;
-    _ = &gpu.Frame3D.FrameSet.dynamicOffsets;
-    _ = &gpu.Frame3D.FrameSet.bind;
-    _ = &gpu.Frame3D.FrameSet.layout;
-    _ = &gpu.Frame3D.Materials.init;
-    _ = &gpu.Frame3D.Materials.deinit;
-    _ = &gpu.Frame3D.Materials.setBuffer;
-    _ = &gpu.Frame3D.Materials.setTextures;
-    _ = &gpu.Frame3D.Materials.clear;
-    _ = &gpu.Frame3D.Materials.mode;
-    _ = &gpu.Frame3D.Materials.masked;
-    _ = &gpu.Frame3D.Materials.arraySet;
-    _ = &gpu.Frame3D.Materials.textureSet;
-    _ = &gpu.Frame3D.Materials.arrayLayout;
-    _ = &gpu.Frame3D.Materials.textureLayout;
-    _ = &gpu.Frame3D.ShadowMap.init;
-    _ = &gpu.Frame3D.ShadowMap.deinit;
-    _ = &gpu.Frame3D.ShadowMap.record;
-    _ = &gpu.Frame3D.ShadowMap.set;
-    _ = &gpu.Frame3D.ShadowMap.setLayout;
-    _ = &gpu.Frame3D.Opaque.init;
-    _ = &gpu.Frame3D.Opaque.deinit;
-    _ = &gpu.Frame3D.Opaque.begin;
-    _ = &gpu.Frame3D.Opaque.record;
-    _ = &gpu.Frame3D.Opaque.end;
-    _ = &gpu.Frame3D.Transparent.init;
-    _ = &gpu.Frame3D.Transparent.deinit;
-    _ = &gpu.Frame3D.Transparent.record;
-    _ = &gpu.Frame3D.Frame.init;
-    _ = &gpu.Frame3D.Frame.deinit;
-    _ = &gpu.Frame3D.Frame.resize;
-    _ = &gpu.Frame3D.Frame.setMaterialBuffer;
-    _ = &gpu.Frame3D.Frame.setMaterialTextures;
-    _ = &gpu.Frame3D.Frame.clearMaterials;
-    _ = &gpu.Frame3D.Frame.update;
-    _ = &gpu.Frame3D.Frame.recordShadow;
-    _ = &gpu.Frame3D.Frame.recordShadowMoving;
-    _ = &gpu.Frame3D.Frame.shadowReady;
-    _ = &gpu.Frame3D.Frame.recordOverhead;
-    _ = &gpu.Frame3D.Frame.recordOverheadMoving;
-    _ = &gpu.Frame3D.Frame.beginGlaze;
-    _ = &gpu.Frame3D.Frame.endGlaze;
-    _ = &gpu.Frame3D.Glaze.set;
-    _ = &gpu.Frame3D.Glaze.setLayout;
-    _ = &gpu.Frame3D.Frame.overheadReady;
-    _ = &gpu.Frame3D.Frame.recordMain;
-    _ = &gpu.Frame3D.Frame.endMain;
-    _ = &gpu.Frame3D.Frame.beginOutput;
-    _ = &gpu.Frame3D.Frame.endOutput;
-    _ = &gpu.Frame3D.Frame.colourTarget;
+    _ = &gpu.screen_shadow.ScreenShadowPass.init;
+    _ = &gpu.screen_shadow.ScreenShadowPass.deinit;
+    _ = &gpu.screen_shadow.ScreenShadowPass.recreate;
+    _ = &gpu.screen_shadow.ScreenShadowPass.record;
+    _ = &gpu.screen_shadow.ScreenShadowPass.writeResult;
+    _ = &gpu.frame3d.Targets.init;
+    _ = &gpu.frame3d.Targets.deinit;
+    _ = &gpu.frame3d.Targets.resize;
+    _ = &gpu.frame3d.Targets.colourFormat;
+    _ = &gpu.frame3d.Targets.mainFormats;
+    _ = &gpu.frame3d.Targets.depthFormat;
+    _ = &gpu.frame3d.FrameSet.init;
+    _ = &gpu.frame3d.FrameSet.deinit;
+    _ = &gpu.frame3d.FrameSet.capacity;
+    _ = &gpu.frame3d.FrameSet.update;
+    _ = &gpu.frame3d.FrameSet.dynamicOffsets;
+    _ = &gpu.frame3d.FrameSet.bind;
+    _ = &gpu.frame3d.FrameSet.layout;
+    _ = &gpu.frame3d.Materials.init;
+    _ = &gpu.frame3d.Materials.deinit;
+    _ = &gpu.frame3d.Materials.setBuffer;
+    _ = &gpu.frame3d.Materials.setTextures;
+    _ = &gpu.frame3d.Materials.clear;
+    _ = &gpu.frame3d.Materials.mode;
+    _ = &gpu.frame3d.Materials.masked;
+    _ = &gpu.frame3d.Materials.arraySet;
+    _ = &gpu.frame3d.Materials.textureSet;
+    _ = &gpu.frame3d.Materials.arrayLayout;
+    _ = &gpu.frame3d.Materials.textureLayout;
+    _ = &gpu.frame3d.ShadowMap.init;
+    _ = &gpu.frame3d.ShadowMap.deinit;
+    _ = &gpu.frame3d.ShadowMap.record;
+    _ = &gpu.frame3d.ShadowMap.set;
+    _ = &gpu.frame3d.ShadowMap.setLayout;
+    _ = &gpu.frame3d.Opaque.init;
+    _ = &gpu.frame3d.Opaque.deinit;
+    _ = &gpu.frame3d.Opaque.begin;
+    _ = &gpu.frame3d.Opaque.record;
+    _ = &gpu.frame3d.Opaque.end;
+    _ = &gpu.frame3d.Transparent.init;
+    _ = &gpu.frame3d.Transparent.deinit;
+    _ = &gpu.frame3d.Transparent.record;
+    _ = &gpu.frame3d.Frame.init;
+    _ = &gpu.frame3d.Frame.deinit;
+    _ = &gpu.frame3d.Frame.resize;
+    _ = &gpu.frame3d.Frame.setMaterialBuffer;
+    _ = &gpu.frame3d.Frame.setMaterialTextures;
+    _ = &gpu.frame3d.Frame.clearMaterials;
+    _ = &gpu.frame3d.Frame.update;
+    _ = &gpu.frame3d.Frame.recordShadow;
+    _ = &gpu.frame3d.Frame.recordShadowMoving;
+    _ = &gpu.frame3d.Frame.shadowReady;
+    _ = &gpu.frame3d.Frame.recordOverhead;
+    _ = &gpu.frame3d.Frame.recordOverheadMoving;
+    _ = &gpu.frame3d.Frame.beginGlaze;
+    _ = &gpu.frame3d.Frame.endGlaze;
+    _ = &gpu.frame3d.Glaze.set;
+    _ = &gpu.frame3d.Glaze.setLayout;
+    _ = &gpu.frame3d.Frame.overheadReady;
+    _ = &gpu.frame3d.Frame.recordMain;
+    _ = &gpu.frame3d.Frame.endMain;
+    _ = &gpu.frame3d.Frame.beginOutput;
+    _ = &gpu.frame3d.Frame.endOutput;
+    _ = &gpu.frame3d.Frame.colourTarget;
     _ = &gpu.Renderer.recordScreenShadow;
-    _ = &gpu.AoPass.init;
-    _ = &gpu.AoPass.deinit;
-    _ = &gpu.AoPass.recreate;
-    _ = &gpu.AoPass.recordEstimate;
-    _ = &gpu.AoPass.recordBlur;
-    _ = &gpu.AoPass.recordClear;
-    _ = &gpu.TemporalPass.init;
-    _ = &gpu.TemporalPass.deinit;
-    _ = &gpu.TemporalPass.recreate;
-    _ = &gpu.TemporalPass.record;
-    _ = &gpu.AoPass.resultView;
-    _ = &gpu.AoPass.resultSampler;
-    _ = &gpu.ProbeLight.ProbeLightPass.init;
-    _ = &gpu.ProbeLight.ProbeLightPass.deinit;
-    _ = &gpu.ProbeLight.ProbeLightPass.recreate;
-    _ = &gpu.ProbeLight.ProbeLightPass.record;
-    _ = &gpu.ProbeLight.ProbeLightPass.recordClear;
-    _ = &gpu.ProbeLight.ProbeLightPass.setField;
-    _ = &gpu.ProbeLight.ProbeLightPass.writeResults;
-    _ = &gpu.CloudPass.CloudPass.init;
-    _ = &gpu.CloudPass.CloudPass.deinit;
-    _ = &gpu.CloudPass.CloudPass.recreate;
-    _ = &gpu.CloudPass.CloudPass.recordMarch;
-    _ = &gpu.CloudPass.CloudPass.recordShadow;
-    _ = &gpu.CloudPass.writeShadow;
-    _ = &gpu.CloudPass.CloudPass.recordResolve;
-    _ = &gpu.CloudPass.CloudPass.recordClear;
-    _ = &gpu.CloudPass.CloudPass.writeResult;
+    _ = &gpu.ao.AoPass.init;
+    _ = &gpu.ao.AoPass.deinit;
+    _ = &gpu.ao.AoPass.recreate;
+    _ = &gpu.ao.AoPass.recordEstimate;
+    _ = &gpu.ao.AoPass.recordBlur;
+    _ = &gpu.ao.AoPass.recordClear;
+    _ = &gpu.temporal.TemporalPass.init;
+    _ = &gpu.temporal.TemporalPass.deinit;
+    _ = &gpu.temporal.TemporalPass.recreate;
+    _ = &gpu.temporal.TemporalPass.record;
+    _ = &gpu.ao.AoPass.resultView;
+    _ = &gpu.ao.AoPass.resultSampler;
+    _ = &gpu.probe_light.ProbeLightPass.init;
+    _ = &gpu.probe_light.ProbeLightPass.deinit;
+    _ = &gpu.probe_light.ProbeLightPass.recreate;
+    _ = &gpu.probe_light.ProbeLightPass.record;
+    _ = &gpu.probe_light.ProbeLightPass.recordClear;
+    _ = &gpu.probe_light.ProbeLightPass.setField;
+    _ = &gpu.probe_light.ProbeLightPass.writeResults;
+    _ = &gpu.clouds.CloudPass.init;
+    _ = &gpu.clouds.CloudPass.deinit;
+    _ = &gpu.clouds.CloudPass.recreate;
+    _ = &gpu.clouds.CloudPass.recordMarch;
+    _ = &gpu.clouds.CloudPass.recordShadow;
+    _ = &gpu.clouds.writeShadow;
+    _ = &gpu.clouds.CloudPass.recordResolve;
+    _ = &gpu.clouds.CloudPass.recordClear;
+    _ = &gpu.clouds.CloudPass.writeResult;
 
-    _ = &gpu.ShadowPass.init;
-    _ = &gpu.ShadowPass.deinit;
-    _ = &gpu.ShadowPass.descriptorSetLayout;
-    _ = &gpu.ShadowPass.descriptorSet;
-    _ = &gpu.ShadowPass.mapSize;
-    _ = &gpu.ShadowPass.pipelineFor;
-    _ = &gpu.ShadowPass.begin;
-    _ = &gpu.ShadowPass.end;
-    _ = &gpu.ShadowPass.localMapSize;
-    _ = &gpu.ShadowPass.localLayers;
-    _ = &gpu.ShadowPass.beginLocal;
-    _ = &gpu.ShadowPass.beginLayer;
-    _ = &gpu.ShadowPass.endLayer;
-    _ = &gpu.ShadowPass.endLocal;
+    _ = &gpu.shadow.ShadowPass.init;
+    _ = &gpu.shadow.ShadowPass.deinit;
+    _ = &gpu.shadow.ShadowPass.descriptorSetLayout;
+    _ = &gpu.shadow.ShadowPass.descriptorSet;
+    _ = &gpu.shadow.ShadowPass.mapSize;
+    _ = &gpu.shadow.ShadowPass.pipelineFor;
+    _ = &gpu.shadow.ShadowPass.begin;
+    _ = &gpu.shadow.ShadowPass.end;
+    _ = &gpu.shadow.ShadowPass.localMapSize;
+    _ = &gpu.shadow.ShadowPass.localLayers;
+    _ = &gpu.shadow.ShadowPass.beginLocal;
+    _ = &gpu.shadow.ShadowPass.beginLayer;
+    _ = &gpu.shadow.ShadowPass.endLayer;
+    _ = &gpu.shadow.ShadowPass.endLocal;
 
-    _ = &gpu.Sky.record;
+    _ = &gpu.sky.record;
 
-    _ = &gpu.MeterPass.init;
-    _ = &gpu.MeterPass.deinit;
-    _ = &gpu.MeterPass.recreate;
-    _ = &gpu.MeterPass.record;
-    _ = &gpu.MeterPass.read;
+    _ = &gpu.meter.MeterPass.init;
+    _ = &gpu.meter.MeterPass.deinit;
+    _ = &gpu.meter.MeterPass.recreate;
+    _ = &gpu.meter.MeterPass.record;
+    _ = &gpu.meter.MeterPass.read;
 
-    _ = &gpu.BloomPass.init;
-    _ = &gpu.BloomPass.deinit;
-    _ = &gpu.BloomPass.recreate;
-    _ = &gpu.BloomPass.record;
-    _ = &gpu.BloomPass.levelCount;
-    _ = &gpu.BloomPass.compositeView;
-    _ = &gpu.BloomPass.compositeSampler;
-    _ = &gpu.OverlayGlow.init;
-    _ = &gpu.OverlayGlow.deinit;
-    _ = &gpu.OverlayGlow.recreate;
-    _ = &gpu.OverlayGlow.targetExtent;
-    _ = &gpu.OverlayGlow.begin;
-    _ = &gpu.OverlayGlow.end;
+    _ = &gpu.bloom.BloomPass.init;
+    _ = &gpu.bloom.BloomPass.deinit;
+    _ = &gpu.bloom.BloomPass.recreate;
+    _ = &gpu.bloom.BloomPass.record;
+    _ = &gpu.bloom.BloomPass.levelCount;
+    _ = &gpu.bloom.BloomPass.compositeView;
+    _ = &gpu.bloom.BloomPass.compositeSampler;
+    _ = &gpu.overlay_glow.OverlayGlow.init;
+    _ = &gpu.overlay_glow.OverlayGlow.deinit;
+    _ = &gpu.overlay_glow.OverlayGlow.recreate;
+    _ = &gpu.overlay_glow.OverlayGlow.targetExtent;
+    _ = &gpu.overlay_glow.OverlayGlow.begin;
+    _ = &gpu.overlay_glow.OverlayGlow.end;
 
-    _ = &gpu.UploadBatch.begin;
-    _ = &gpu.UploadBatch.deinit;
-    _ = &gpu.UploadBatch.addTextureSet;
-    _ = &gpu.UploadBatch.finish;
+    _ = &gpu.upload.Batch.begin;
+    _ = &gpu.upload.Batch.deinit;
+    _ = &gpu.upload.Batch.addTextureSet;
+    _ = &gpu.upload.Batch.finish;
 
     // The generic entry points, through the callers below. See why there.
     _ = &reachMeshInit;
@@ -338,16 +338,16 @@ test "the device-facing surface is compiled" {
     _ = &reachAddMesh;
     _ = &reachAddTexture;
 
-    _ = &gpu.ResourceStorage.deinit;
-    _ = &gpu.ResourceStorage.mesh;
-    _ = &gpu.ResourceStorage.textureSet;
-    _ = &gpu.ResourceStorage.meshCount;
-    _ = &gpu.ResourceStorage.textureSetCount;
+    _ = &gpu.resources.ResourceStorage.deinit;
+    _ = &gpu.resources.ResourceStorage.mesh;
+    _ = &gpu.resources.ResourceStorage.textureSet;
+    _ = &gpu.resources.ResourceStorage.meshCount;
+    _ = &gpu.resources.ResourceStorage.textureSetCount;
 
-    _ = &gpu.OneShotPool.init;
-    _ = &gpu.OneShotPool.deinit;
-    _ = &gpu.beginOneShot;
-    _ = &gpu.submitOneShotAndWait;
+    _ = &gpu.commands.OneShotPool.init;
+    _ = &gpu.commands.OneShotPool.deinit;
+    _ = &gpu.commands.beginOneShot;
+    _ = &gpu.commands.submitOneShotAndWait;
 
     _ = &gpu.Renderer.bindSceneExtra;
     _ = &gpu.Renderer.init;
@@ -380,7 +380,7 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.meterCells;
     _ = &gpu.Renderer.probeInspection;
     _ = &gpu.Renderer.recordProbeLight;
-    _ = &gpu.ProbeLight.ProbeLightPass.readInspection;
+    _ = &gpu.probe_light.ProbeLightPass.readInspection;
     _ = &gpu.Renderer.recordPost;
     _ = &gpu.Renderer.setMaterialBuffer;
     _ = &gpu.Renderer.setEnvironment;
@@ -389,8 +389,8 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.setHighClouds;
     _ = &gpu.Renderer.setStars;
     _ = &gpu.Renderer.setStarMap;
-    _ = &gpu.StarField.init;
-    _ = &gpu.StarField.deinit;
+    _ = &gpu.star_field.Field.init;
+    _ = &gpu.star_field.Field.deinit;
     _ = &gpu.Renderer.setProbeField;
     _ = &gpu.Renderer.setMaterialTextures;
     _ = &gpu.Renderer.clearMaterials;
@@ -404,22 +404,22 @@ test "the device-facing surface is compiled" {
     _ = &gpu.Renderer.mainPassTarget;
     _ = &gpu.Renderer.mainPassFormats;
 
-    _ = &gpu.Attachment.createHdr;
-    _ = &gpu.Attachment.createDepth;
+    _ = &gpu.attachment.createHdr;
+    _ = &gpu.attachment.createDepth;
 
     _ = &gpu.Swapchain.currentExtent;
     _ = &gpu.Swapchain.matchesExtent;
     _ = &gpu.Swapchain.renderFinishedSemaphore;
     _ = &gpu.TextureCache.acquireKtx2;
-    _ = &gpu.Environment.neutral;
-    _ = &gpu.writeEnvironment;
-    _ = &gpu.Lightmap.none;
-    _ = &gpu.Lightmap.scalar;
-    _ = &gpu.ResourceStorage.removeMesh;
-    _ = &gpu.ResourceStorage.removeTextureSet;
-    _ = &gpu.MemoryAllocation.mappedBytes;
-    _ = &gpu.LayoutTransition.toShaderRead;
-    _ = &gpu.mipExtent;
+    _ = &gpu.environment.Environment.neutral;
+    _ = &gpu.environment.write;
+    _ = &gpu.lightmap.Lightmap.none;
+    _ = &gpu.lightmap.Lightmap.scalar;
+    _ = &gpu.resources.ResourceStorage.removeMesh;
+    _ = &gpu.resources.ResourceStorage.removeTextureSet;
+    _ = &gpu.memory.Allocation.mappedBytes;
+    _ = &gpu.image.LayoutTransition.toShaderRead;
+    _ = &gpu.image.mipExtent;
 }
 
 // Taking the address of a generic function does not instantiate it, so a line
@@ -435,7 +435,7 @@ fn reachMeshInit(
     context: *const gpu.Context,
     memory_allocator: *gpu.MemoryAllocator,
     transfer: *gpu.Transfer,
-    upload: gpu.MeshUpload(u32),
+    upload: gpu.mesh.Upload(u32),
 ) !gpu.Mesh {
     return gpu.Mesh.init(u32, context, memory_allocator, transfer, upload);
 }
@@ -443,30 +443,30 @@ fn reachMeshInit(
 fn reachHostWrittenMesh(
     context: *const gpu.Context,
     memory_allocator: *gpu.MemoryAllocator,
-    request: gpu.MeshHostWritten,
+    request: gpu.mesh.HostWritten,
 ) !gpu.Mesh {
     return gpu.Mesh.initHostWritten(u16, context, memory_allocator, request);
 }
 
-fn reachAddMesh(batch: *gpu.UploadBatch, upload: gpu.MeshUpload(u32)) !gpu.MeshHandle {
+fn reachAddMesh(batch: *gpu.upload.Batch, upload: gpu.mesh.Upload(u32)) !gpu.resources.MeshHandle {
     return batch.addMesh(u32, upload);
 }
 
-fn reachAddTexture(batch: *gpu.UploadBatch, request: gpu.TextureRequest) !gpu.BoundTexture {
+fn reachAddTexture(batch: *gpu.upload.Batch, request: gpu.upload.TextureRequest) !gpu.texture_cache.Bound {
     return batch.addTexture(.base_colour, request);
 }
 
 // The pipeline table. Every method creates or destroys device objects, and the
 // examples that use it are built from the umbrella rather than from here.
 test "the shader effect table is compiled" {
-    const Table = gpu.ShaderEffect(.{
+    const Table = gpu.effect.ShaderEffect(.{
         .modules = .{"only"},
         .layouts = .{"only"},
         .pipelines = .{
-            .step = gpu.ShaderEffectSpec{ .module = "only", .layout = "only", .stage = .{
+            .step = gpu.effect.Spec{ .module = "only", .layout = "only", .stage = .{
                 .compute = "computeMain",
             } },
-            .present = gpu.ShaderEffectSpec{ .module = "only", .layout = "only", .stage = .{ .graphics = .{
+            .present = gpu.effect.Spec{ .module = "only", .layout = "only", .stage = .{ .graphics = .{
                 .vertex = "vertexMain",
                 .fragment = "fragmentMain",
                 .mode = .background,
@@ -478,4 +478,37 @@ test "the shader effect table is compiled" {
     _ = &Table.deinit;
     _ = &Table.get;
     _ = &Table.layoutFor;
+}
+
+// An application pass in the 3D frame. Every method creates, destroys or
+// records device work. Both targets and a pass's own set are named, so the
+// formats switch and the set resolution are analysed in full.
+test "the application pass table is compiled" {
+    const Constants = extern struct { tint: [4]f32 };
+    inline for (.{ gpu.frame3d.PassTarget.main, gpu.frame3d.PassTarget.glaze }) |target| {
+        const Pass = gpu.frame3d.Pass(.{
+            .target = target,
+            .sets = .{ .frame, .overhead, .application, .glaze, .shadow },
+            .push_constants = Constants,
+            .pipelines = .{
+                .draw = gpu.effect.Spec{ .stage = .{ .graphics = .{
+                    .vertex = "vertexMain",
+                    .fragment = "fragmentMain",
+                    .mode = .overlay,
+                    .culling = .{ .fixed = .{} },
+                } } },
+            },
+        });
+        // `bind` and `push` take the pipeline's name at comptime, so they are
+        // generic and a reference compiles neither body: these calls do.
+        const Reach = struct {
+            fn record(pass: *const Pass, context: *const gpu.Context, commands: gpu.vk.CommandBuffer, frame: *const gpu.frame3d.Frame, set: gpu.vk.DescriptorSet) void {
+                pass.bind(context, commands, .draw, frame, 0, .{set});
+                pass.push(context, commands, .draw, &.{ .tint = @splat(0) });
+            }
+        };
+        _ = &Pass.init;
+        _ = &Pass.deinit;
+        _ = &Reach.record;
+    }
 }

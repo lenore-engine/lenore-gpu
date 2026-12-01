@@ -3,7 +3,7 @@ const vk = @import("vulkan");
 const gpu = @import("lenore-gpu");
 
 const testing = std.testing;
-const ao = gpu.Ao;
+const ao = gpu.ao;
 
 test "the estimate is half the target, rounding up, never empty" {
     try testing.expectEqual(vk.Extent2D{ .width = 960, .height = 540 }, ao.halfExtent(.{ .width = 1920, .height = 1080 }));
@@ -70,14 +70,14 @@ test "the camera depth goes to the read layout and back" {
 test "the estimate ends in the layout the main pass samples" {
     const handle: vk.Image = .null_handle;
     const done = ao.colourBarrier(handle, .attachment_to_sampled);
-    try testing.expectEqual(gpu.mainPassSampledLayout, done.new_layout);
+    try testing.expectEqual(gpu.main_pass.sampled_layout, done.new_layout);
     const again = ao.colourBarrier(handle, .sampled_to_attachment);
     try testing.expectEqual(done.new_layout, again.old_layout);
     try testing.expectEqual(done.old_layout, again.new_layout);
 }
 
 test "the result's scene slot follows the lighting cache's" {
-    for (gpu.SceneSetBindings) |binding| {
+    for (gpu.renderer.scene_bindings) |binding| {
         if (std.mem.eql(u8, binding.name, "ambient_occlusion")) return;
     }
     return error.SlotMissing;

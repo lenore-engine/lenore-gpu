@@ -15,7 +15,7 @@ const destination_handle: vk.Buffer = @fromBackingInt(@intCast(11));
 const max_buffer_size: vk.DeviceSize = 4096;
 
 // A request that passes every check, which each test below alters in one place.
-const valid_request: gpu.BufferCreateRequest = .{
+const valid_request: gpu.buffer.CreateRequest = .{
     .device = device,
     .allocator_device = device,
     .size = 256,
@@ -24,44 +24,44 @@ const valid_request: gpu.BufferCreateRequest = .{
     .ray_query_enabled = false,
 };
 
-fn source(size: vk.DeviceSize, usage: vk.BufferUsageFlags) gpu.BufferDescriptor {
+fn source(size: vk.DeviceSize, usage: vk.BufferUsageFlags) gpu.buffer.Descriptor {
     return .{ .device = device, .handle = source_handle, .size = size, .usage = usage };
 }
 
-fn destination(size: vk.DeviceSize, usage: vk.BufferUsageFlags) gpu.BufferDescriptor {
+fn destination(size: vk.DeviceSize, usage: vk.BufferUsageFlags) gpu.buffer.Descriptor {
     return .{ .device = device, .handle = destination_handle, .size = size, .usage = usage };
 }
 
 test "creation accepts a supported buffer" {
-    try gpu.validateBufferCreate(valid_request);
+    try gpu.buffer.validateCreate(valid_request);
 
     var largest = valid_request;
     largest.size = max_buffer_size;
-    try gpu.validateBufferCreate(largest);
+    try gpu.buffer.validateCreate(largest);
 
     var combined = valid_request;
     combined.usage = .{ .vertex_buffer_bit = true, .transfer_dst_bit = true };
-    try gpu.validateBufferCreate(combined);
+    try gpu.buffer.validateCreate(combined);
 }
 
 test "creation refuses sizes outside the device's range" {
     var empty = valid_request;
     empty.size = 0;
-    try testing.expectError(error.InvalidSize, gpu.validateBufferCreate(empty));
+    try testing.expectError(error.InvalidSize, gpu.buffer.validateCreate(empty));
 
     var oversized = valid_request;
     oversized.size = max_buffer_size + 1;
-    try testing.expectError(error.SizeLimitExceeded, gpu.validateBufferCreate(oversized));
+    try testing.expectError(error.SizeLimitExceeded, gpu.buffer.validateCreate(oversized));
 }
 
 test "creation refuses usage this module does not support" {
     var none = valid_request;
     none.usage = .{};
-    try testing.expectError(error.EmptyUsage, gpu.validateBufferCreate(none));
+    try testing.expectError(error.EmptyUsage, gpu.buffer.validateCreate(none));
 
     var unsupported = valid_request;
     unsupported.usage = .{ .conditional_rendering_bit_ext = true };
-    try testing.expectError(error.UnsupportedUsage, gpu.validateBufferCreate(unsupported));
+    try testing.expectError(error.UnsupportedUsage, gpu.buffer.validateCreate(unsupported));
 }
 
 test "ray query buffer usages require negotiated support" {
@@ -73,27 +73,27 @@ test "ray query buffer usages require negotiated support" {
     for (usages) |usage| {
         var request = valid_request;
         request.usage = usage;
-        try testing.expectError(error.RayQueryDisabled, gpu.validateBufferCreate(request));
+        try testing.expectError(error.RayQueryDisabled, gpu.buffer.validateCreate(request));
 
         request.ray_query_enabled = true;
-        try gpu.validateBufferCreate(request);
+        try gpu.buffer.validateCreate(request);
     }
 }
 
 test "creation refuses an allocator belonging to another device" {
     var mismatched = valid_request;
     mismatched.allocator_device = other_device;
-    try testing.expectError(error.AllocatorDeviceMismatch, gpu.validateBufferCreate(mismatched));
+    try testing.expectError(error.AllocatorDeviceMismatch, gpu.buffer.validateCreate(mismatched));
 }
 
 test "a copy within both buffers is accepted" {
     const src = source(256, .{ .transfer_src_bit = true });
     const dst = destination(256, .{ .transfer_dst_bit = true });
 
-    try gpu.validateBufferCopy(dst, src, .{ .size = 256 });
-    try gpu.validateBufferCopy(dst, src, .{ .size = 1, .source_offset = 255 });
-    try gpu.validateBufferCopy(dst, src, .{ .size = 1, .destination_offset = 255 });
-    try gpu.validateBufferCopy(dst, src, .{
+    try gpu.buffer.validateCopy(dst, src, .{ .size = 256 });
+    try gpu.buffer.validateCopy(dst, src, .{ .size = 1, .source_offset = 255 });
+    try gpu.buffer.validateCopy(dst, src, .{ .size = 1, .destination_offset = 255 });
+    try gpu.buffer.validateCopy(dst, src, .{
         .size = 128,
         .source_offset = 128,
         .destination_offset = 0,
@@ -104,12 +104,12 @@ test "a copy needs the transfer usages on the right ends" {
     const src = source(256, .{ .transfer_src_bit = true });
     const dst = destination(256, .{ .transfer_dst_bit = true });
 
-    try testing.expectError(error.MissingTransferSourceUsage, gpu.validateBufferCopy(
+    try testing.expectError(error.MissingTransferSourceUsage, gpu.buffer.validateCopy(
         dst,
         source(256, .{ .transfer_dst_bit = true }),
         .{ .size = 16 },
     ));
-    try testing.expectError(error.MissingTransferDestinationUsage, gpu.validateBufferCopy(
+    try testing.expectError(error.MissingTransferDestinationUsage, gpu.buffer.validateCopy(
         destination(256, .{ .transfer_src_bit = true }),
         src,
         .{ .size = 16 },
@@ -124,7 +124,7 @@ test "a copy is refused across devices and within one buffer" {
     elsewhere.device = other_device;
     try testing.expectError(
         error.DifferentDevice,
-        gpu.validateBufferCopy(dst, elsewhere, .{ .size = 16 }),
+        gpu.buffer.validateCopy(dst, elsewhere, .{ .size = 16 }),
     );
 
     var same = dst;
@@ -132,7 +132,7 @@ test "a copy is refused across devices and within one buffer" {
     same.usage = .{ .transfer_src_bit = true, .transfer_dst_bit = true };
     try testing.expectError(
         error.SameBuffer,
-        gpu.validateBufferCopy(same, src, .{ .size = 16 }),
+        gpu.buffer.validateCopy(same, src, .{ .size = 16 }),
     );
 }
 
@@ -145,30 +145,30 @@ test "a copy range may not leave either buffer" {
 
     try testing.expectError(
         error.InvalidSize,
-        gpu.validateBufferCopy(dst, src, .{ .size = 0 }),
+        gpu.buffer.validateCopy(dst, src, .{ .size = 0 }),
     );
     try testing.expectError(
         error.SourceRangeOutOfBounds,
-        gpu.validateBufferCopy(dst, src, .{ .size = 257 }),
+        gpu.buffer.validateCopy(dst, src, .{ .size = 257 }),
     );
     try testing.expectError(
         error.SourceRangeOutOfBounds,
-        gpu.validateBufferCopy(dst, src, .{ .size = 1, .source_offset = 256 }),
+        gpu.buffer.validateCopy(dst, src, .{ .size = 1, .source_offset = 256 }),
     );
     try testing.expectError(
         error.SourceRangeOutOfBounds,
-        gpu.validateBufferCopy(dst, src, .{
+        gpu.buffer.validateCopy(dst, src, .{
             .size = 16,
             .source_offset = std.math.maxInt(vk.DeviceSize) - 8,
         }),
     );
     try testing.expectError(
         error.DestinationRangeOutOfBounds,
-        gpu.validateBufferCopy(dst, source(1024, .{ .transfer_src_bit = true }), .{ .size = 512 }),
+        gpu.buffer.validateCopy(dst, source(1024, .{ .transfer_src_bit = true }), .{ .size = 512 }),
     );
     try testing.expectError(
         error.DestinationRangeOutOfBounds,
-        gpu.validateBufferCopy(dst, src, .{
+        gpu.buffer.validateCopy(dst, src, .{
             .size = 16,
             .destination_offset = std.math.maxInt(vk.DeviceSize) - 8,
         }),

@@ -20,7 +20,7 @@
 // shadows from both faces, and culling either face would let light through the
 // back of a closed mesh standing on its open side.
 //
-// The batches are the world's, the same packets the stage-6 frame records, so
+// The batches are the world's, the same packets `renderer.zig` records, so
 // their type is taken from there until the packets move to a module of their
 // own.
 

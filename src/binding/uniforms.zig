@@ -106,11 +106,12 @@ pub const max_lights = 16;
 // DECIDE: provisional. Twenty-four is four shadowed point lights, or any mix
 // down to twenty-four spots, and keeps the matrices at 1536 bytes of a block
 // still far under the 16384 every implementation offers (vk.xml,
-// maxUniformBufferRange). Closed by what Reclaim's base needs lit at once.
+// maxUniformBufferRange). Closed by what a furnished interior needs lit at
+// once.
 pub const max_shadow_layers = 24;
 
 // DECIDE: provisional. Close by measuring the furniture count and fragment
-// cost in Reclaim's furnished base on the device.
+// cost of a furnished interior on the device.
 pub const max_occluders = 32;
 
 pub const OccluderBox = extern struct {

@@ -15,7 +15,7 @@ const Tracked = struct {
     }
 };
 
-const Cache = gpu.RefCache(Tracked);
+const Cache = gpu.ref_cache.RefCache(Tracked);
 
 test "a value lives until its last reference is released" {
     var destroyed: u32 = 0;
@@ -50,7 +50,7 @@ test "a value lives until its last reference is released" {
     last.deinit();
     try testing.expectEqual(@as(u32, 1), destroyed);
 
-    try testing.expectEqual(gpu.RefCacheDeinitStatus.ok, cache.deinit(testing.allocator));
+    try testing.expectEqual(gpu.ref_cache.DeinitStatus.ok, cache.deinit(testing.allocator));
 }
 
 test "the cache owns its keys" {
@@ -110,7 +110,7 @@ test "a pinned value survives zero references and absorbs extra releases" {
 
     // Pinned means resident, not immortal: teardown still destroys it, and a
     // pinned value at zero references is not a leak.
-    try testing.expectEqual(gpu.RefCacheDeinitStatus.ok, cache.deinit(testing.allocator));
+    try testing.expectEqual(gpu.ref_cache.DeinitStatus.ok, cache.deinit(testing.allocator));
     try testing.expectEqual(@as(u32, 1), destroyed);
 }
 
@@ -119,7 +119,7 @@ test "teardown with references outstanding reports a leak" {
     var cache: Cache = .empty;
 
     _ = try cache.insert(testing.allocator, "held", .{ .tag = 1, .destroyed = &destroyed });
-    try testing.expectEqual(gpu.RefCacheDeinitStatus.leak, cache.deinit(testing.allocator));
+    try testing.expectEqual(gpu.ref_cache.DeinitStatus.leak, cache.deinit(testing.allocator));
     try testing.expectEqual(@as(u32, 1), destroyed);
 }
 
@@ -132,7 +132,7 @@ test "an unknown key is inert" {
     try testing.expectEqual(@as(u32, 0), cache.references("absent"));
     try testing.expect(!cache.contains("absent"));
 
-    try testing.expectEqual(gpu.RefCacheDeinitStatus.ok, cache.deinit(testing.allocator));
+    try testing.expectEqual(gpu.ref_cache.DeinitStatus.ok, cache.deinit(testing.allocator));
 }
 
 // Insert allocates twice, for the table and for the owned key, and the value is

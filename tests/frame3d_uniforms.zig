@@ -2,9 +2,9 @@ const std = @import("std");
 const gpu = @import("lenore-gpu");
 const zm = @import("zmath");
 
-const Camera = gpu.Frame3D.Camera;
-const Light = gpu.Frame3D.Light;
-const mat4 = gpu.Frame3D.mat4;
+const Camera = gpu.frame3d.Camera;
+const Light = gpu.frame3d.Light;
+const mat4 = gpu.frame3d.mat4;
 const testing = std.testing;
 
 // Every field begins on a sixteen-byte row and the block holds nothing but its

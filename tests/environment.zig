@@ -15,16 +15,16 @@ test "the environment continues the scene set after the material array" {
     // cache's two, ambient occlusion, the probe field's two, motion, the
     // probe light pass's two results, the cloud layer's four textures and
     // the cloud pass's result, high cloud map and fibres, three star resources, the moon map, the cloud shadow map and screen-space sun shadows.
-    try testing.expectEqual(@as(usize, 25), gpu.SceneSetBindings.len);
-    for (gpu.SceneSetBindings, 0..) |binding, index|
+    try testing.expectEqual(@as(usize, 25), gpu.renderer.scene_bindings.len);
+    for (gpu.renderer.scene_bindings, 0..) |binding, index|
         try testing.expectEqual(@as(u32, @intCast(index)), binding.slot);
 
-    try testing.expectEqual(@as(usize, 1), gpu.MaterialArrayBindings.len);
-    try testing.expectEqual(@as(u32, 0), gpu.MaterialArrayBindings[0].slot);
+    try testing.expectEqual(@as(usize, 1), gpu.materials.bindings.len);
+    try testing.expectEqual(@as(u32, 0), gpu.materials.bindings[0].slot);
 
     const expected_slots = [_]u32{ 1, 2, 3 };
-    try testing.expectEqual(expected_slots.len, gpu.environment_bindings.len);
-    for (gpu.environment_bindings, expected_slots) |binding, slot| {
+    try testing.expectEqual(expected_slots.len, gpu.environment.bindings.len);
+    for (gpu.environment.bindings, expected_slots) |binding, slot| {
         try testing.expectEqual(slot, binding.slot);
         try testing.expectEqual(vk.DescriptorType.combined_image_sampler, binding.kind);
         try testing.expectEqual(@as(u32, 1), binding.count);
@@ -36,8 +36,8 @@ test "the environment continues the scene set after the material array" {
     // The lighting cache continues after the environment, on the same terms: a
     // fragment reads it and no other stage does.
     const lightmap_slots = [_]u32{ 4, 5 };
-    try testing.expectEqual(lightmap_slots.len, gpu.lightmap_bindings.len);
-    for (gpu.lightmap_bindings, lightmap_slots) |binding, slot| {
+    try testing.expectEqual(lightmap_slots.len, gpu.lightmap.bindings.len);
+    for (gpu.lightmap.bindings, lightmap_slots) |binding, slot| {
         try testing.expectEqual(slot, binding.slot);
         try testing.expectEqual(vk.DescriptorType.combined_image_sampler, binding.kind);
         try testing.expect(binding.stages.fragment_bit);
@@ -50,7 +50,7 @@ test "the environment continues the scene set after the material array" {
 // nearest the surface's own instead of the interpolation between two, which
 // bands across a curved surface rather than failing.
 test "the environment sampler interpolates between roughness levels" {
-    const config = gpu.environmentSampler;
+    const config = gpu.environment.sampler_config;
     try testing.expectEqual(@as(@TypeOf(config.mipmap_mode), .linear), config.mipmap_mode);
     try testing.expectEqual(@as(@TypeOf(config.mag_filter), .linear), config.mag_filter);
     try testing.expectEqual(@as(@TypeOf(config.min_filter), .linear), config.min_filter);

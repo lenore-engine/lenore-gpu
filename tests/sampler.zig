@@ -14,7 +14,7 @@ test "sampler: a minification filter without mipmapping clamps to the base level
     // image. Vulkan has no mipmap mode for that, so the request arrives as a
     // level-of-detail ceiling of zero and the mode itself is free to be the
     // cheap one. TextureTransformTest is the asset that asks for this.
-    const info = gpu.samplerCreateInfo(.{ .mipmap_mode = .none }, device_anisotropy);
+    const info = gpu.sampler.createInfo(.{ .mipmap_mode = .none }, device_anisotropy);
     try testing.expectEqual(@as(f32, 0.0), info.max_lod);
     try testing.expectEqual(@as(f32, 0.0), info.min_lod);
     try testing.expectEqual(vk.SamplerMipmapMode.nearest, info.mipmap_mode);
@@ -24,24 +24,24 @@ test "sampler: a mipmapped config leaves the ceiling to the image" {
     // The unclamped ceiling is what lets one cached sampler serve images with
     // different chain depths, so both mipmapped modes must reach it.
     for ([_]res.MipmapMode{ .nearest, .linear }) |mode| {
-        const info = gpu.samplerCreateInfo(.{ .mipmap_mode = mode }, device_anisotropy);
+        const info = gpu.sampler.createInfo(.{ .mipmap_mode = mode }, device_anisotropy);
         try testing.expectEqual(vk.LOD_CLAMP_NONE, info.max_lod);
     }
 
     try testing.expectEqual(
         vk.SamplerMipmapMode.nearest,
-        gpu.samplerCreateInfo(.{ .mipmap_mode = .nearest }, device_anisotropy).mipmap_mode,
+        gpu.sampler.createInfo(.{ .mipmap_mode = .nearest }, device_anisotropy).mipmap_mode,
     );
     try testing.expectEqual(
         vk.SamplerMipmapMode.linear,
-        gpu.samplerCreateInfo(.{ .mipmap_mode = .linear }, device_anisotropy).mipmap_mode,
+        gpu.sampler.createInfo(.{ .mipmap_mode = .linear }, device_anisotropy).mipmap_mode,
     );
 }
 
 test "sampler: each filter and address mode reaches its own Vulkan value" {
     // The two filter axes are checked with opposite values, so a mapping that
     // read the wrong field would show up rather than agree with itself.
-    const info = gpu.samplerCreateInfo(.{
+    const info = gpu.sampler.createInfo(.{
         .mag_filter = .nearest,
         .min_filter = .linear,
         .address_mode_u = .clamp_to_edge,
@@ -57,13 +57,13 @@ test "sampler: each filter and address mode reaches its own Vulkan value" {
 }
 
 test "sampler: anisotropy is the device limit or nothing" {
-    const on = gpu.samplerCreateInfo(.{ .anisotropic = true }, device_anisotropy);
+    const on = gpu.sampler.createInfo(.{ .anisotropic = true }, device_anisotropy);
     try testing.expectEqual(vk.TRUE, @backingInt(on.anisotropy_enable));
     try testing.expectEqual(device_anisotropy, on.max_anisotropy);
 
     // One rather than the limit: with anisotropy off the value asks for nothing,
     // and writing the device's number there would read as a request.
-    const off = gpu.samplerCreateInfo(.{ .anisotropic = false }, device_anisotropy);
+    const off = gpu.sampler.createInfo(.{ .anisotropic = false }, device_anisotropy);
     try testing.expectEqual(vk.FALSE, @backingInt(off.anisotropy_enable));
     try testing.expectEqual(@as(f32, 1.0), off.max_anisotropy);
 }
@@ -71,7 +71,7 @@ test "sampler: anisotropy is the device limit or nothing" {
 test "sampler: the environment's own config is unaffected by the clamp" {
     // environment.sampler_config samples a prefiltered cubemap by roughness, so
     // its chain is the whole point and its ceiling must stay unclamped.
-    const info = gpu.samplerCreateInfo(gpu.environmentSampler, device_anisotropy);
+    const info = gpu.sampler.createInfo(gpu.environment.sampler_config, device_anisotropy);
     try testing.expectEqual(vk.LOD_CLAMP_NONE, info.max_lod);
     try testing.expectEqual(vk.SamplerMipmapMode.linear, info.mipmap_mode);
 }

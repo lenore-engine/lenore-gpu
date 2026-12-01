@@ -1,17 +1,17 @@
 const std = @import("std");
 const gpu = @import("lenore-gpu");
 const testing = std.testing;
-const Output = gpu.Frame3D.Output;
+const Output = gpu.frame3d.Output;
 
 test "the 3D fog device bodies compile" {
-    _ = &gpu.Frame3D.Fog.init;
-    _ = &gpu.Frame3D.Fog.deinit;
-    _ = &gpu.Frame3D.Fog.rebind;
-    _ = &gpu.Frame3D.Fog.record;
+    _ = &gpu.frame3d.Fog.init;
+    _ = &gpu.frame3d.Fog.deinit;
+    _ = &gpu.frame3d.Fog.rebind;
+    _ = &gpu.frame3d.Fog.record;
 }
 
 test "fog push block is the shader's matrix and three rows" {
-    const Push = gpu.Frame3D.FogPushConstants;
+    const Push = gpu.frame3d.FogPushConstants;
     try testing.expectEqual(@as(usize, 112), @sizeOf(Push));
     try testing.expectEqual(@as(usize, 64), @offsetOf(Push, "scatter"));
     try testing.expectEqual(@as(usize, 80), @offsetOf(Push, "march"));
@@ -19,9 +19,9 @@ test "fog push block is the shader's matrix and three rows" {
 }
 
 test "the 3D sky and output device bodies compile" {
-    _ = &gpu.Frame3D.Sky.init;
-    _ = &gpu.Frame3D.Sky.deinit;
-    _ = &gpu.Frame3D.Sky.record;
+    _ = &gpu.frame3d.Sky.init;
+    _ = &gpu.frame3d.Sky.deinit;
+    _ = &gpu.frame3d.Sky.record;
     _ = &Output.init;
     _ = &Output.deinit;
     _ = &Output.rebind;
@@ -39,7 +39,7 @@ test "output push block is the exposure's row, two rows and the style's" {
     try testing.expectEqual(@as(usize, 32), @offsetOf(Output.PushConstants, "pattern"));
     try testing.expectEqual(@as(usize, 48), @offsetOf(Output.PushConstants, "compose"));
 
-    const rows: [gpu.Frame3D.compose_rows][4]f32 = .{ .{ 32, 4, 0, 0.15 }, @splat(0), @splat(0), .{ 1, 2, 3, 4 } };
+    const rows: [gpu.frame3d.compose_rows][4]f32 = .{ .{ 32, 4, 0, 0.15 }, @splat(0), @splat(0), .{ 1, 2, 3, 4 } };
     const constants = try Output.pushConstants(2.5, null, .{}, rows);
     try testing.expectEqualSlices(f32, &.{ 2.5, 0, 0, 0 }, &constants.exposure);
     try testing.expectEqualSlices(f32, &.{ 0, 0, 0, 0 }, &constants.pixel);
@@ -47,7 +47,7 @@ test "output push block is the exposure's row, two rows and the style's" {
     try testing.expectEqual(rows, constants.compose);
 }
 
-const no_rows: [gpu.Frame3D.compose_rows][4]f32 = @splat(@splat(0));
+const no_rows: [gpu.frame3d.compose_rows][4]f32 = @splat(@splat(0));
 
 test "output exposure accepts black and rejects invalid look data" {
     try testing.expectEqual(@as(f32, 0), (try Output.pushConstants(0, null, .{}, no_rows)).exposure[0]);

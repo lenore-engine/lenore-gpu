@@ -8,8 +8,8 @@ test "a depth view carries the depth aspect and never the colour one" {
     // Vulkan specification, VkImageSubresourceRange: the aspect names which
     // part of the image the view addresses. Depth read through a colour aspect
     // is not a view of anything, and the pair is what decides it.
-    const colour = gpu.ImageKind.colour.aspect();
-    const depth = gpu.ImageKind.depth.aspect();
+    const colour = gpu.image.Kind.colour.aspect();
+    const depth = gpu.image.Kind.depth.aspect();
 
     try testing.expectEqual(vk.ImageAspectFlags{ .color_bit = true }, colour);
     try testing.expectEqual(vk.ImageAspectFlags{ .depth_bit = true }, depth);
@@ -19,8 +19,8 @@ test "a depth view carries the depth aspect and never the colour one" {
 
 test "re-entering a transfer preserves the image where a fresh upload discards it" {
     const fragment: vk.PipelineStageFlags2 = .{ .fragment_shader_bit = true };
-    const again = gpu.LayoutTransition.fromShaderRead(fragment);
-    const fresh = gpu.LayoutTransition.to_transfer_destination;
+    const again = gpu.image.LayoutTransition.fromShaderRead(fragment);
+    const fresh = gpu.image.LayoutTransition.to_transfer_destination;
 
     // The one difference that matters is the source layout. An undefined source
     // is what lets a driver throw the contents away, so an image written a
@@ -39,7 +39,7 @@ test "re-entering a transfer preserves the image where a fresh upload discards i
 
     // And the way back is the existing one, which is a read-after-write and
     // therefore does carry both masks.
-    const back = gpu.LayoutTransition.toShaderRead(fragment);
+    const back = gpu.image.LayoutTransition.toShaderRead(fragment);
     try testing.expectEqual(again.new_layout, back.old_layout);
     try testing.expectEqual(vk.AccessFlags2{ .transfer_write_bit = true }, back.src_access_mask);
 }
@@ -49,8 +49,8 @@ test "a cube map is six layers, cube-compatible, and viewed as a cube" {
     // refuses a cube view of an image created without the flag, and a view
     // asking for six layers of a one-layer image. Pinning them together is what
     // makes a half-applied shape a failing test rather than a device error.
-    const flat: gpu.ImageShape = .texture_2d;
-    const cube: gpu.ImageShape = .cube;
+    const flat: gpu.image.Shape = .texture_2d;
+    const cube: gpu.image.Shape = .cube;
 
     try testing.expectEqual(@as(u32, 1), flat.layerCount());
     try testing.expectEqual(@as(u32, 6), cube.layerCount());
@@ -63,7 +63,7 @@ test "a cube map is six layers, cube-compatible, and viewed as a cube" {
 }
 
 test "a 2D array carries its own layer count and is viewed as an array" {
-    const array: gpu.ImageShape = .{ .array_2d = 24 };
+    const array: gpu.image.Shape = .{ .array_2d = 24 };
     try testing.expectEqual(@as(u32, 24), array.layerCount());
     try testing.expectEqual(vk.ImageCreateFlags{}, array.createFlags());
     try testing.expectEqual(vk.ImageViewType.@"2d_array", array.viewType());
@@ -92,11 +92,11 @@ test "each usage is refused by the feature that would carry it" {
     };
 
     for (cases) |case| {
-        try testing.expect(gpu.imageFormatSupports(case.usage, all));
+        try testing.expect(gpu.image.formatSupports(case.usage, all));
 
         var without = all;
         without = without.subtract(case.missing);
-        try testing.expect(!gpu.imageFormatSupports(case.usage, without));
+        try testing.expect(!gpu.image.formatSupports(case.usage, without));
     }
 }
 
@@ -105,11 +105,11 @@ test "a usage the format does not name is not consulted" {
     // attachment does not ask for one.
     const depth_only: vk.FormatFeatureFlags = .{ .depth_stencil_attachment_bit = true };
 
-    try testing.expect(gpu.imageFormatSupports(.{ .depth_stencil_attachment_bit = true }, depth_only));
-    try testing.expect(!gpu.imageFormatSupports(.{ .sampled_bit = true }, depth_only));
+    try testing.expect(gpu.image.formatSupports(.{ .depth_stencil_attachment_bit = true }, depth_only));
+    try testing.expect(!gpu.image.formatSupports(.{ .sampled_bit = true }, depth_only));
 
     // Nothing asked for is nothing to refuse.
-    try testing.expect(gpu.imageFormatSupports(.{}, .{}));
+    try testing.expect(gpu.image.formatSupports(.{}, .{}));
 }
 
 test "the HDR target's whole usage has to be supported at once" {
@@ -119,23 +119,23 @@ test "the HDR target's whole usage has to be supported at once" {
     const both: vk.FormatFeatureFlags = .{ .color_attachment_bit = true, .sampled_image_bit = true };
     const hdr_usage: vk.ImageUsageFlags = .{ .color_attachment_bit = true, .sampled_bit = true };
 
-    try testing.expect(!gpu.imageFormatSupports(hdr_usage, render_only));
-    try testing.expect(gpu.imageFormatSupports(hdr_usage, both));
+    try testing.expect(!gpu.image.formatSupports(hdr_usage, render_only));
+    try testing.expect(gpu.image.formatSupports(hdr_usage, both));
 }
 
 test "an attachment usage is one this module will create" {
     // The gate before any format is consulted. A depth attachment refused here
     // fails as an unsupported usage, which reads as a missing feature rather
     // than as a usage this module never accepted.
-    try testing.expect(gpu.imageUsageSupported(.{ .depth_stencil_attachment_bit = true }));
-    try testing.expect(gpu.imageUsageSupported(.{ .color_attachment_bit = true, .sampled_bit = true }));
-    try testing.expect(gpu.imageUsageSupported(.{ .transfer_dst_bit = true, .sampled_bit = true }));
-    try testing.expect(gpu.imageUsageSupported(.{ .storage_bit = true, .sampled_bit = true }));
+    try testing.expect(gpu.image.usageSupported(.{ .depth_stencil_attachment_bit = true }));
+    try testing.expect(gpu.image.usageSupported(.{ .color_attachment_bit = true, .sampled_bit = true }));
+    try testing.expect(gpu.image.usageSupported(.{ .transfer_dst_bit = true, .sampled_bit = true }));
+    try testing.expect(gpu.image.usageSupported(.{ .storage_bit = true, .sampled_bit = true }));
 
     // Nothing here allocates lazily or renders to a tile-local attachment, so
     // the bit that would ask for it is not accepted.
-    try testing.expect(!gpu.imageUsageSupported(.{ .transient_attachment_bit = true }));
-    try testing.expect(!gpu.imageUsageSupported(.{ .input_attachment_bit = true }));
+    try testing.expect(!gpu.image.usageSupported(.{ .transient_attachment_bit = true }));
+    try testing.expect(!gpu.image.usageSupported(.{ .input_attachment_bit = true }));
 }
 
 test "a storage usage needs the format's storage feature" {
@@ -145,6 +145,6 @@ test "a storage usage needs the format's storage feature" {
     const both: vk.FormatFeatureFlags = .{ .sampled_image_bit = true, .storage_image_bit = true };
     const usage: vk.ImageUsageFlags = .{ .storage_bit = true, .sampled_bit = true };
 
-    try testing.expect(!gpu.imageFormatSupports(usage, sampled_only));
-    try testing.expect(gpu.imageFormatSupports(usage, both));
+    try testing.expect(!gpu.image.formatSupports(usage, sampled_only));
+    try testing.expect(gpu.image.formatSupports(usage, both));
 }

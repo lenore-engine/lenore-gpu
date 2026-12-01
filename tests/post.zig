@@ -3,14 +3,14 @@ const vk = @import("vulkan");
 const gpu = @import("lenore-gpu");
 
 const testing = std.testing;
-const post = gpu.PostPass;
+const post = gpu.post;
 
 fn expectColour(expected: [3]f32, actual: [3]f32) !void {
     inline for (0..3) |channel|
         try testing.expectApproxEqAbs(expected[channel], actual[channel], 1.0e-6);
 }
 
-const target: gpu.PostTarget = .{
+const target: gpu.post.Target = .{
     .image = @fromBackingInt(@intCast(7)),
     .view = @fromBackingInt(@intCast(8)),
     .extent = .{ .width = 800, .height = 600 },
@@ -62,11 +62,11 @@ test "the pass samples what the main pass left behind" {
     // Slot zero is the HDR target, and the layout its descriptor declares is the
     // one `pass.end` transitions that target into. A different layout is a
     // validation error at draw time and nothing sooner.
-    try testing.expectEqual(@as(u32, 0), gpu.PostBindings[0].slot);
-    try testing.expectEqual(vk.DescriptorType.combined_image_sampler, gpu.PostBindings[0].kind);
-    try testing.expect(gpu.PostBindings[0].stages.fragment_bit);
+    try testing.expectEqual(@as(u32, 0), gpu.post.bindings[0].slot);
+    try testing.expectEqual(vk.DescriptorType.combined_image_sampler, gpu.post.bindings[0].kind);
+    try testing.expect(gpu.post.bindings[0].stages.fragment_bit);
 
-    const main_end = gpu.MainPass.endBarriers(.{
+    const main_end = gpu.main_pass.endBarriers(.{
         .hdr_image = @fromBackingInt(@intCast(1)),
         .hdr_view = @fromBackingInt(@intCast(2)),
         .depth_image = @fromBackingInt(@intCast(3)),
@@ -140,7 +140,7 @@ test "a recording with no chain composites nothing, and says so with a weight" {
     const without = try post.pushConstants(.{}, null);
     try testing.expectEqual(@as(f32, 0), without.bloom);
 
-    const look = try gpu.bloomResolve(.{}, 7);
+    const look = try gpu.bloom.resolve(.{}, 7);
     const with = try post.pushConstants(.{}, look);
     try testing.expectEqual(look.composite, with.bloom);
     try testing.expect(with.bloom > 0);

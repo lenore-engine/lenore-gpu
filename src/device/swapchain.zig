@@ -88,7 +88,7 @@ pub const Swapchain = struct {
         preference: PresentModePreference,
         alpha: Alpha,
     ) InitError!Swapchain {
-        return initRecycle(
+        const swapchain = try initRecycle(
             context,
             surface,
             allocator,
@@ -97,6 +97,8 @@ pub const Swapchain = struct {
             preference,
             alpha,
         );
+        log.debug("present mode: {t}", .{swapchain.present_mode});
+        return swapchain;
     }
 
     fn initRecycle(
@@ -119,7 +121,6 @@ pub const Swapchain = struct {
         const surface_format = try findSurfaceFormat(context, surface, allocator);
         const present_mode = try findPresentMode(context, surface, allocator, preference);
         const composite_alpha = try findCompositeAlpha(capabilities, alpha);
-        log.info("present mode: {t}", .{present_mode});
 
         const image_usage = vk.ImageUsageFlags{
             .color_attachment_bit = true,
@@ -200,6 +201,10 @@ pub const Swapchain = struct {
             self.present_preference,
             self.alpha,
         );
+        // A resize recreates the swapchain on every configure, so only a
+        // change of mode is news.
+        if (replacement.present_mode != self.present_mode)
+            log.debug("present mode: {t}", .{replacement.present_mode});
 
         // Ownership changes only after the replacement and all of its image
         // state exist, so a failed recreation leaves the current object intact.

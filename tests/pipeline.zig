@@ -26,7 +26,7 @@ test "an embedded module reads back as its words" {
 }
 
 test "a mesh with no optional stream still binds its positions" {
-    const input = gpu.pipelineVertexInput(.{});
+    const input = gpu.pipeline.vertexInput(.{});
 
     try testing.expectEqual(@as(u32, 1), input.binding_count);
     try testing.expectEqual(@as(u32, 4), input.attribute_count);
@@ -38,13 +38,13 @@ test "each stream adds its own binding and its own attributes" {
     // Four, two, one and one. A stream contributing the wrong number would
     // leave a location the shader declares unfed, which the pipeline accepts
     // and the draw then reads as undefined.
-    try testing.expectEqual(@as(u32, 6), gpu.pipelineVertexInput(.{ .skinned = true }).attribute_count);
-    try testing.expectEqual(@as(u32, 5), gpu.pipelineVertexInput(.{ .colour = true }).attribute_count);
-    try testing.expectEqual(@as(u32, 5), gpu.pipelineVertexInput(.{ .uv1 = true }).attribute_count);
+    try testing.expectEqual(@as(u32, 6), gpu.pipeline.vertexInput(.{ .skinned = true }).attribute_count);
+    try testing.expectEqual(@as(u32, 5), gpu.pipeline.vertexInput(.{ .colour = true }).attribute_count);
+    try testing.expectEqual(@as(u32, 5), gpu.pipeline.vertexInput(.{ .uv1 = true }).attribute_count);
 
-    const every = gpu.pipelineVertexInput(.{ .skinned = true, .colour = true, .uv1 = true });
-    try testing.expectEqual(@as(u32, gpu.Pipeline.max_bindings), every.binding_count);
-    try testing.expectEqual(@as(u32, gpu.Pipeline.max_attributes), every.attribute_count);
+    const every = gpu.pipeline.vertexInput(.{ .skinned = true, .colour = true, .uv1 = true });
+    try testing.expectEqual(@as(u32, gpu.pipeline.max_bindings), every.binding_count);
+    try testing.expectEqual(@as(u32, gpu.pipeline.max_attributes), every.attribute_count);
 }
 
 test "no combination of streams collides on a binding or a location" {
@@ -53,7 +53,7 @@ test "no combination of streams collides on a binding or a location" {
     // across the attributes. Eight combinations is the whole space, so this is
     // exhaustive rather than a sample.
     for (all_streams) |streams| {
-        const input = gpu.pipelineVertexInput(streams);
+        const input = gpu.pipeline.vertexInput(streams);
 
         for (input.boundStreams(), 0..) |binding, index|
             for (input.boundStreams()[index + 1 ..]) |other|
@@ -69,7 +69,7 @@ test "every attribute names a binding the same input actually binds" {
     // An attribute pointing at an absent binding is the failure a stream
     // present in one list and missing from the other produces.
     for (all_streams) |streams| {
-        const input = gpu.pipelineVertexInput(streams);
+        const input = gpu.pipeline.vertexInput(streams);
 
         for (input.declaredAttributes()) |attribute| {
             var bound = false;
@@ -82,30 +82,30 @@ test "every attribute names a binding the same input actually binds" {
 }
 
 test "a stream's binding carries the stride of the type it feeds" {
-    const input = gpu.pipelineVertexInput(.{ .skinned = true });
+    const input = gpu.pipeline.vertexInput(.{ .skinned = true });
 
     // Positions and the skin stream are separate buffers, so a shared stride
     // would step one of them through the other's data.
-    try testing.expectEqual(@sizeOf(gpu.GpuVertex), input.bindings[0].stride);
-    try testing.expectEqual(@sizeOf(gpu.GpuSkinVertex), input.bindings[1].stride);
+    try testing.expectEqual(@sizeOf(gpu.vertex.GpuVertex), input.bindings[0].stride);
+    try testing.expectEqual(@sizeOf(gpu.vertex.GpuSkinVertex), input.bindings[1].stride);
     try testing.expect(input.bindings[0].stride != input.bindings[1].stride);
 }
 
 test "the masked alpha mode draws with the opaque pipeline" {
-    try testing.expectEqual(gpu.PipelineMode.solid, gpu.pipelineModeFor(.@"opaque"));
-    try testing.expectEqual(gpu.PipelineMode.solid, gpu.pipelineModeFor(.mask));
-    try testing.expectEqual(gpu.PipelineMode.blended, gpu.pipelineModeFor(.blend));
+    try testing.expectEqual(gpu.pipeline.Mode.solid, gpu.pipeline.modeFor(.@"opaque"));
+    try testing.expectEqual(gpu.pipeline.Mode.solid, gpu.pipeline.modeFor(.mask));
+    try testing.expectEqual(gpu.pipeline.Mode.blended, gpu.pipeline.modeFor(.blend));
 }
 
 test "the pipeline entry points are reached by the compiler" {
-    _ = &gpu.Pipeline.create;
-    _ = &gpu.Pipeline.createCompute;
-    _ = &gpu.Pipeline.createLayout;
-    _ = &gpu.Pipeline.createModule;
+    _ = &gpu.pipeline.create;
+    _ = &gpu.pipeline.createCompute;
+    _ = &gpu.pipeline.createLayout;
+    _ = &gpu.pipeline.createModule;
 }
 
 test "positive-determinant glTF faces are counter-clockwise" {
-    const state = gpu.Pipeline.rasterizationState(.dynamic, null);
+    const state = gpu.pipeline.rasterizationState(.dynamic, null);
 
     // `vulkanClip` negates clip y before the positive-height viewport maps it
     // to framebuffer rows. Under Vulkan's signed framebuffer-area convention,
@@ -117,24 +117,24 @@ test "scene culling is dynamic and fullscreen culling is fixed off" {
     try testing.expectEqualSlices(
         vk.DynamicState,
         &[_]vk.DynamicState{ .viewport, .scissor, .cull_mode, .front_face },
-        gpu.Pipeline.dynamicStates(.dynamic, null),
+        gpu.pipeline.dynamicStates(.dynamic, null),
     );
     try testing.expectEqualSlices(
         vk.DynamicState,
         &[_]vk.DynamicState{ .viewport, .scissor },
-        gpu.Pipeline.dynamicStates(.{ .fixed = .{} }, null),
+        gpu.pipeline.dynamicStates(.{ .fixed = .{} }, null),
     );
 
-    const fixed_back = gpu.Pipeline.rasterizationState(.{ .fixed = .{ .back_bit = true } }, null);
+    const fixed_back = gpu.pipeline.rasterizationState(.{ .fixed = .{ .back_bit = true } }, null);
     try testing.expect(fixed_back.cull_mode.back_bit);
-    const fixed_none = gpu.Pipeline.rasterizationState(.{ .fixed = .{} }, null);
+    const fixed_none = gpu.pipeline.rasterizationState(.{ .fixed = .{} }, null);
     try testing.expectEqual(@as(u32, 0), fixed_none.cull_mode.toInt());
 }
 
 test "solid writes depth and pretested shading only accepts its exact value" {
-    const solid = gpu.pipelineDepthStencilState(.solid, .reversed);
-    const pretested = gpu.pipelineDepthStencilState(.pretested, .reversed);
-    const blended = gpu.pipelineDepthStencilState(.blended, .reversed);
+    const solid = gpu.pipeline.depthStencilState(.solid, .reversed);
+    const pretested = gpu.pipeline.depthStencilState(.pretested, .reversed);
+    const blended = gpu.pipeline.depthStencilState(.blended, .reversed);
 
     try testing.expectEqual(vk.Bool32.true, solid.depth_test_enable);
     try testing.expectEqual(vk.Bool32.true, pretested.depth_test_enable);
@@ -152,15 +152,15 @@ test "solid writes depth and pretested shading only accepts its exact value" {
 }
 
 test "pretested opaque shading replaces colour without blending" {
-    const solid = gpu.pipelineBlendAttachment(.solid);
-    const pretested = gpu.pipelineBlendAttachment(.pretested);
+    const solid = gpu.pipeline.blendAttachment(.solid);
+    const pretested = gpu.pipeline.blendAttachment(.pretested);
 
     try testing.expectEqual(vk.Bool32.false, pretested.blend_enable);
     try testing.expectEqual(solid.color_write_mask, pretested.color_write_mask);
 }
 
 test "the background passes at the far plane and leaves no depth behind" {
-    const background = gpu.pipelineDepthStencilState(.background, .reversed);
+    const background = gpu.pipeline.depthStencilState(.background, .reversed);
 
     // The one mode that has to accept equality. It draws at depth zero, the
     // pixels it belongs in are the ones the main pass cleared to that same
@@ -175,12 +175,12 @@ test "the background passes at the far plane and leaves no depth behind" {
 
     // Nothing blends. The background is the first thing in the target wherever
     // it passes, so there is nothing underneath to composite against.
-    try testing.expectEqual(vk.Bool32.false, gpu.pipelineBlendAttachment(.background).blend_enable);
+    try testing.expectEqual(vk.Bool32.false, gpu.pipeline.blendAttachment(.background).blend_enable);
 }
 
 test "blending is the only thing the blend state changes between modes" {
-    const solid = gpu.pipelineBlendAttachment(.solid);
-    const blended = gpu.pipelineBlendAttachment(.blended);
+    const solid = gpu.pipeline.blendAttachment(.solid);
+    const blended = gpu.pipeline.blendAttachment(.blended);
 
     try testing.expectEqual(vk.Bool32.false, solid.blend_enable);
     try testing.expectEqual(vk.Bool32.true, blended.blend_enable);
@@ -195,20 +195,20 @@ test "a described name stops at the padding the specification defines" {
     // the padding with it.
     var field: [8]u8 = @splat(0);
     @memcpy(field[0..4], "VGPR");
-    try std.testing.expectEqualStrings("VGPR", gpu.pipelineDescribedName(&field));
+    try std.testing.expectEqualStrings("VGPR", gpu.pipeline.describedName(&field));
 
     // No padding at all: the name fills the array and there is nothing to trim.
     const full = "abcdefgh".*;
-    try std.testing.expectEqualStrings("abcdefgh", gpu.pipelineDescribedName(&full));
+    try std.testing.expectEqualStrings("abcdefgh", gpu.pipeline.describedName(&full));
 
     // Empty is a name of no characters rather than the whole array.
     const empty: [8]u8 = @splat(0);
-    try std.testing.expectEqualStrings("", gpu.pipelineDescribedName(&empty));
+    try std.testing.expectEqualStrings("", gpu.pipeline.describedName(&empty));
 }
 
 test "the overlay composites premultiplied source and keeps the destination's coverage" {
-    const overlay = gpu.pipelineBlendAttachment(.overlay);
-    const blended = gpu.pipelineBlendAttachment(.blended);
+    const overlay = gpu.pipeline.blendAttachment(.overlay);
+    const blended = gpu.pipeline.blendAttachment(.blended);
 
     // The source axis. These vertices carry colour already multiplied by their
     // coverage, so asking the blend unit to multiply again would darken every
@@ -238,7 +238,7 @@ test "the overlay composites premultiplied source and keeps the destination's co
 // picture that is wrong by a fraction of a pixel at every glyph edge and looks
 // almost right.
 test "the overlay reads the second source on both axes" {
-    const overlay = gpu.pipelineBlendAttachment(.overlay);
+    const overlay = gpu.pipeline.blendAttachment(.overlay);
     const uses_src1 = [_]vk.BlendFactor{ .one_minus_src1_color, .one_minus_src1_alpha };
 
     var colour_found = false;
@@ -250,8 +250,8 @@ test "the overlay reads the second source on both axes" {
     try testing.expect(colour_found and alpha_found);
 
     // And no other mode does, because none of them writes a second output.
-    for ([_]gpu.PipelineMode{ .solid, .blended, .pretested, .background, .additive }) |mode| {
-        const attachment = gpu.pipelineBlendAttachment(mode);
+    for ([_]gpu.pipeline.Mode{ .solid, .blended, .pretested, .background, .additive }) |mode| {
+        const attachment = gpu.pipeline.blendAttachment(mode);
         for (uses_src1) |factor| {
             try testing.expect(attachment.dst_color_blend_factor != factor);
             try testing.expect(attachment.dst_alpha_blend_factor != factor);
@@ -265,8 +265,8 @@ test "the two modes that declare no depth attachment test nothing" {
     // `create` reaches the depth state only when the rendering declares a depth
     // attachment. Neither of these does, so what they say about depth has to be
     // inert rather than merely unused.
-    for ([2]gpu.PipelineMode{ .additive, .overlay }) |mode| {
-        const state = gpu.pipelineDepthStencilState(mode, .reversed);
+    for ([2]gpu.pipeline.Mode{ .additive, .overlay }) |mode| {
+        const state = gpu.pipeline.depthStencilState(mode, .reversed);
         try testing.expectEqual(vk.Bool32.false, state.depth_test_enable);
         try testing.expectEqual(vk.Bool32.false, state.depth_write_enable);
         try testing.expectEqual(vk.CompareOp.always, state.depth_compare_op);
@@ -274,7 +274,7 @@ test "the two modes that declare no depth attachment test nothing" {
 }
 
 test "a stage reading part of a vertex keeps the streams whole" {
-    const every = gpu.pipelineVertexInput(.{ .skinned = true });
+    const every = gpu.pipeline.vertexInput(.{ .skinned = true });
     const part = every.reading(&.{ 0, 1, 4, 5 });
 
     // The bindings are the mesh's, stride included: a stage that declared a
@@ -298,7 +298,7 @@ test "a stage reading part of a vertex keeps the streams whole" {
 
     // A location the input does not declare is skipped rather than invented, so
     // the unskinned variant reads the same list as two attributes.
-    const unskinned = gpu.pipelineVertexInput(.{}).reading(&.{ 0, 1, 4, 5 });
+    const unskinned = gpu.pipeline.vertexInput(.{}).reading(&.{ 0, 1, 4, 5 });
     try testing.expectEqual(@as(u32, 1), unskinned.binding_count);
     try testing.expectEqual(@as(u32, 2), unskinned.attribute_count);
 }
@@ -306,13 +306,13 @@ test "a stage reading part of a vertex keeps the streams whole" {
 test "a described vertex input reaches the pipeline unchanged" {
     // The generalisation the UI pass needs: an input this module did not derive
     // from a mesh's streams still arrives at creation as it was written.
-    var input: gpu.PipelineVertexInput = .none;
+    var input: gpu.pipeline.VertexInput = .none;
     input.binding_count = 1;
     input.bindings[0] = .{ .binding = 0, .stride = 24, .input_rate = .vertex };
     input.attribute_count = 1;
     input.attributes[0] = .{ .location = 0, .binding = 0, .format = .r32g32_sfloat, .offset = 0 };
 
-    const config = gpu.PipelineConfig{
+    const config = gpu.pipeline.Config{
         .mode = .overlay,
         .vertex_input = input,
         .culling = .{ .fixed = .{} },
@@ -327,19 +327,19 @@ test "a described vertex input reaches the pipeline unchanged" {
 
     // Nothing reads a buffer through `none`, which is what a fullscreen stage
     // declares.
-    try testing.expectEqual(0, gpu.PipelineVertexInput.none.binding_count);
+    try testing.expectEqual(0, gpu.pipeline.VertexInput.none.binding_count);
 }
 
 test "dynamic depth bias composes with fixed and dynamic culling" {
-    for ([_]gpu.Pipeline.Culling{ .{ .fixed = .{} }, .dynamic }) |culling| {
-        const states = gpu.Pipeline.dynamicStates(culling, .dynamic);
+    for ([_]gpu.pipeline.Culling{ .{ .fixed = .{} }, .dynamic }) |culling| {
+        const states = gpu.pipeline.dynamicStates(culling, .dynamic);
         try testing.expectEqual(vk.DynamicState.depth_bias, states[states.len - 1]);
-        try testing.expectEqualSlices(vk.DynamicState, gpu.Pipeline.dynamicStates(culling, null), states[0 .. states.len - 1]);
-        const raster = gpu.Pipeline.rasterizationState(culling, .dynamic);
+        try testing.expectEqualSlices(vk.DynamicState, gpu.pipeline.dynamicStates(culling, null), states[0 .. states.len - 1]);
+        const raster = gpu.pipeline.rasterizationState(culling, .dynamic);
         try testing.expectEqual(vk.Bool32.true, raster.depth_bias_enable);
-        const fixed: gpu.Pipeline.DepthBias = .{ .fixed = .{ .constant = 1, .slope = 2 } };
-        try testing.expectEqualSlices(vk.DynamicState, gpu.Pipeline.dynamicStates(culling, null), gpu.Pipeline.dynamicStates(culling, fixed));
-        const fixed_raster = gpu.Pipeline.rasterizationState(culling, fixed);
+        const fixed: gpu.pipeline.DepthBias = .{ .fixed = .{ .constant = 1, .slope = 2 } };
+        try testing.expectEqualSlices(vk.DynamicState, gpu.pipeline.dynamicStates(culling, null), gpu.pipeline.dynamicStates(culling, fixed));
+        const fixed_raster = gpu.pipeline.rasterizationState(culling, fixed);
         try testing.expectEqual(@as(f32, 1), fixed_raster.depth_bias_constant_factor);
         try testing.expectEqual(@as(f32, 2), fixed_raster.depth_bias_slope_factor);
         try testing.expectEqual(@as(f32, 0), fixed_raster.depth_bias_clamp);
@@ -347,7 +347,7 @@ test "dynamic depth bias composes with fixed and dynamic culling" {
 }
 
 test "shadow bakes retain forward depth comparison and writes" {
-    const state = gpu.pipelineDepthStencilState(.solid, gpu.Shadow.depth_direction);
+    const state = gpu.pipeline.depthStencilState(.solid, gpu.shadow.depth_direction);
     try testing.expectEqual(vk.CompareOp.less, state.depth_compare_op);
     try testing.expectEqual(vk.Bool32.true, state.depth_test_enable);
     try testing.expectEqual(vk.Bool32.true, state.depth_write_enable);

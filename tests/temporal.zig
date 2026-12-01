@@ -4,7 +4,7 @@ const gpu = @import("lenore-gpu");
 const zm = @import("zmath");
 
 const testing = std.testing;
-const temporal = gpu.Temporal;
+const temporal = gpu.temporal;
 
 // Device coordinates span two across the target, so a device offset of two
 // over the width is one render pixel.
@@ -47,7 +47,7 @@ fn cameraAt(eye: [3]f32, yaw: f32) struct { view_projection: zm.Mat, ray: [3][4]
 }
 
 fn skyBetween(previous: anytype, current: anytype) temporal.Sky {
-    return temporal.skyFor(gpu.vulkanClipCamera(.{
+    return temporal.skyFor(gpu.uniforms.vulkanClipCamera(.{
         .view_projection = gpu.mat4(current.view_projection),
         .previous_view_projection = gpu.mat4(previous.view_projection),
         .position = .{ 0, 0, 0, 0 },
@@ -112,9 +112,9 @@ test "the history alternates and a frame reads what the last one wrote" {
 // fragment shaders and by the meter in compute, so both scopes are named.
 test "the resolve's outputs are handed to fragment and compute readers" {
     const done = temporal.colourBarrier(.null_handle, .attachment_to_sampled);
-    try testing.expectEqual(gpu.mainPassSampledLayout, done.new_layout);
+    try testing.expectEqual(gpu.main_pass.sampled_layout, done.new_layout);
     try testing.expect(done.dst_stage_mask.fragment_shader_bit and done.dst_stage_mask.compute_shader_bit);
     const first = temporal.colourBarrier(.null_handle, .undefined_to_sampled);
     try testing.expectEqual(vk.ImageLayout.undefined, first.old_layout);
-    try testing.expectEqual(gpu.mainPassSampledLayout, first.new_layout);
+    try testing.expectEqual(gpu.main_pass.sampled_layout, first.new_layout);
 }

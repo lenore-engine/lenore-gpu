@@ -221,9 +221,9 @@ const colour_range: vk.ImageSubresourceRange = .{
     .layer_count = 1,
 };
 
-// The stage-6 pass's target description, whose barrier recipes this pass
-// reuses. It has a motion image this frame does not: the recipes read only the
-// colour and the depth.
+// The reference scene pass's target description (`pass/scene.zig`), whose
+// barrier recipes this pass reuses. It has a motion image this frame does not:
+// the recipes read only the colour and the depth.
 fn targetOf(frame_targets: *const targets.Targets) scene_pass.Target {
     return .{
         .hdr_image = frame_targets.colour.handle,

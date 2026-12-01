@@ -49,3 +49,6 @@ pub const Frame = @import("frame.zig").Frame;
 pub const FrameConfig = @import("frame.zig").Config;
 pub const FrameShaders = @import("frame.zig").Shaders;
 pub const FrameInitError = @import("frame.zig").InitError;
+pub const Pass = @import("pass.zig").Pass;
+pub const PassSet = @import("pass.zig").Set;
+pub const PassTarget = @import("pass.zig").Target;

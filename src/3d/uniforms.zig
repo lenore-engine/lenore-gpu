@@ -8,7 +8,7 @@
 // colours, and the engine packs them here. This module cannot do the last
 // step itself because it does not depend on `lenore-scene`.
 //
-// Instances and joints are the stage-6 frame's own records, read unchanged
+// Instances and joints are the reference renderer's records, read unchanged
 // because `World` already fills them. The 3D frame reads the current model
 // and the material index of an instance and the current pose of a joint; the
 // previous-frame halves are carried and never read.
