@@ -10,7 +10,7 @@ const testing = std.testing;
 //
 // It goes through the flip like any other camera, because that is the only way
 // to obtain what a frame's camera field holds.
-const any_camera: gpu.FramebufferCamera = gpu.vulkanClipCamera(.{
+const any_camera: gpu.uniforms.FramebufferCamera = gpu.uniforms.vulkanClipCamera(.{
     .view_projection = gpu.mat4(zm.identity()),
     .position = .{ 0, 0, 0, 1 },
     .ray_right = .{ 1, 0, 0, 0 },
@@ -35,35 +35,35 @@ test "an instance carries model, joint and material indices at the shader's stri
     // forty-four. Getting this wrong reads the wrong instance from the second
     // one on, and the first still looks right, which is why it is pinned here
     // rather than noticed.
-    try testing.expectEqual(@as(usize, 144), @sizeOf(gpu.Instance));
-    try testing.expectEqual(@as(usize, 16), @alignOf(gpu.Instance));
+    try testing.expectEqual(@as(usize, 144), @sizeOf(gpu.frame_set.Instance));
+    try testing.expectEqual(@as(usize, 16), @alignOf(gpu.frame_set.Instance));
 
     // The indices sit after the matrix in the order the shader names them. A
     // different order has the same stride and still reads different values.
-    try testing.expectEqual(@as(usize, 0), @offsetOf(gpu.Instance, "model"));
-    try testing.expectEqual(@as(usize, 64), @offsetOf(gpu.Instance, "joint_base"));
-    try testing.expectEqual(@as(usize, 68), @offsetOf(gpu.Instance, "material_index"));
+    try testing.expectEqual(@as(usize, 0), @offsetOf(gpu.frame_set.Instance, "model"));
+    try testing.expectEqual(@as(usize, 64), @offsetOf(gpu.frame_set.Instance, "joint_base"));
+    try testing.expectEqual(@as(usize, 68), @offsetOf(gpu.frame_set.Instance, "material_index"));
     // After the first eighty bytes, which keep the place they had for a shader
     // that reads only those.
-    try testing.expectEqual(@as(usize, 80), @offsetOf(gpu.Instance, "previous_model"));
+    try testing.expectEqual(@as(usize, 80), @offsetOf(gpu.frame_set.Instance, "previous_model"));
 
-    const default_material: gpu.Instance = .{ .model = gpu.mat4(zm.identity()), .joint_base = 0, .previous_model = gpu.mat4(zm.identity()) };
+    const default_material: gpu.frame_set.Instance = .{ .model = gpu.mat4(zm.identity()), .joint_base = 0, .previous_model = gpu.mat4(zm.identity()) };
     try testing.expectEqual(@as(u32, 0), default_material.material_index);
 }
 
 test "a joint matrix is the matrix the shader reads and nothing more" {
     // `StructuredBuffer<float4x4>` has a sixty-four byte stride with no padding,
     // so the ring's element is exactly that and its stride is the shader's.
-    try testing.expectEqual(@as(usize, 64), @sizeOf(gpu.Joint));
+    try testing.expectEqual(@as(usize, 64), @sizeOf(gpu.frame_set.Joint));
 }
 
 test "the frame bindings are distinct slots in one set" {
-    for (gpu.FrameSetBindings, 0..) |binding, index| {
+    for (gpu.frame_set.bindings, 0..) |binding, index| {
         try testing.expectEqual(@as(u32, 1), binding.count);
         // A binding no stage names is one the layout carries for nothing, and
         // nothing on the device objects to it.
         try testing.expect(binding.stages.toInt() != 0);
-        for (gpu.FrameSetBindings[index + 1 ..]) |other| {
+        for (gpu.frame_set.bindings[index + 1 ..]) |other| {
             try testing.expect(binding.slot != other.slot);
         }
     }
@@ -94,21 +94,21 @@ test "the rings that a scene sizes are storage buffers, not uniform ones" {
 }
 
 test "a frame that fits is accepted at every bound and one past any of them is not" {
-    const models: [4]gpu.Instance = @splat(.{ .model = gpu.mat4(zm.identity()), .joint_base = 0, .previous_model = gpu.mat4(zm.identity()) });
-    const joints: [6]gpu.Joint = @splat(gpu.mat4(zm.identity()));
-    var lights: [gpu.max_lights + 1]gpu.LightUniform = @splat(gpu.LightUniform.directional(.{ 1, 1, 1 }, 1, .{ 0, -1, 0 }));
+    const models: [4]gpu.frame_set.Instance = @splat(.{ .model = gpu.mat4(zm.identity()), .joint_base = 0, .previous_model = gpu.mat4(zm.identity()) });
+    const joints: [6]gpu.frame_set.Joint = @splat(gpu.mat4(zm.identity()));
+    var lights: [gpu.uniforms.max_lights + 1]gpu.uniforms.Light = @splat(gpu.uniforms.Light.directional(.{ 1, 1, 1 }, 1, .{ 0, -1, 0 }));
 
     // Exactly full on every axis. The bound is the last index that fits, so a
     // check written with the wrong comparison rejects this and nothing else.
-    try gpu.validateFrameContents(.{ .instances = 4, .joints = 6 }, .{
+    try gpu.frame_set.validate(.{ .instances = 4, .joints = 6 }, .{
         .camera = any_camera,
         .models = &models,
         .joints = &joints,
         .previous_joints = &joints,
-        .lights = lights[0..gpu.max_lights],
+        .lights = lights[0..gpu.uniforms.max_lights],
     });
 
-    try testing.expectError(error.InstanceCapacityExceeded, gpu.validateFrameContents(.{ .instances = 3, .joints = 6 }, .{
+    try testing.expectError(error.InstanceCapacityExceeded, gpu.frame_set.validate(.{ .instances = 3, .joints = 6 }, .{
         .camera = any_camera,
         .models = &models,
         .joints = &joints,
@@ -118,14 +118,14 @@ test "a frame that fits is accepted at every bound and one past any of them is n
     // The joint bound is its own: a frame can fit every instance and still
     // carry more matrices than the ring holds, since one instance's skeleton
     // decides how many it brings.
-    try testing.expectError(error.JointCapacityExceeded, gpu.validateFrameContents(.{ .instances = 4, .joints = 5 }, .{
+    try testing.expectError(error.JointCapacityExceeded, gpu.frame_set.validate(.{ .instances = 4, .joints = 5 }, .{
         .camera = any_camera,
         .models = &models,
         .joints = &joints,
         .previous_joints = &joints,
         .lights = &.{},
     }));
-    try testing.expectError(error.LightCapacityExceeded, gpu.validateFrameContents(.{ .instances = 4, .joints = 6 }, .{
+    try testing.expectError(error.LightCapacityExceeded, gpu.frame_set.validate(.{ .instances = 4, .joints = 6 }, .{
         .camera = any_camera,
         .models = &models,
         .joints = &joints,
@@ -137,7 +137,7 @@ test "a frame that fits is accepted at every bound and one past any of them is n
 test "a frame with no skinned instance carries no joints" {
     // The unskinned case is the common one and it must not need a ring: a
     // capacity of zero accepts an empty joint slice.
-    try gpu.validateFrameContents(.{ .instances = 1, .joints = 0 }, .{
+    try gpu.frame_set.validate(.{ .instances = 1, .joints = 0 }, .{
         .camera = any_camera,
         .models = &.{.{ .model = gpu.mat4(zm.identity()), .joint_base = 0, .previous_model = gpu.mat4(zm.identity()) }},
         .joints = &.{},
@@ -145,8 +145,8 @@ test "a frame with no skinned instance carries no joints" {
     });
 }
 
-fn bindingFor(slot: u32) gpu.DescriptorBinding {
-    for (gpu.FrameSetBindings) |binding| {
+fn bindingFor(slot: u32) gpu.descriptors.Binding {
+    for (gpu.frame_set.bindings) |binding| {
         if (binding.slot == slot) return binding;
     }
     unreachable;
@@ -155,21 +155,21 @@ fn bindingFor(slot: u32) gpu.DescriptorBinding {
 // The shader indexes the shadow matrices by a light's layer with no check of its
 // own, so the frame is where a layer that runs past them is stopped.
 test "a light's shadow layers must lie inside the frame's matrices" {
-    const capacity: gpu.FrameCapacity = .{ .instances = 1, .joints = 0 };
+    const capacity: gpu.frame_set.Capacity = .{ .instances = 1, .joints = 0 };
     const identity = gpu.mat4(zm.identity());
     const seven: [7]gpu.Mat4 = @splat(identity);
 
-    var spot = gpu.LightUniform.spot(.{ 1, 1, 1 }, 5, .{
+    var spot = gpu.uniforms.Light.spot(.{ 1, 1, 1 }, 5, .{
         .position = .{ 0, 3, 0 },
         .direction = .{ 0, -1, 0 },
         .range = 8,
         .cos_inner = 0.9,
         .cos_outer = 0.8,
     });
-    var lamp = gpu.LightUniform.point(.{ 1, 1, 1 }, 5, .{ 0, 2, 0 }, 8);
+    var lamp = gpu.uniforms.Light.point(.{ 1, 1, 1 }, 5, .{ 0, 2, 0 }, 8);
     lamp.shadow_layer = 0;
     spot.shadow_layer = 6;
-    try gpu.validateFrameContents(capacity, .{
+    try gpu.frame_set.validate(capacity, .{
         .camera = any_camera,
         .models = &.{},
         .joints = &.{},
@@ -179,7 +179,7 @@ test "a light's shadow layers must lie inside the frame's matrices" {
 
     // A point light's six layers end one past the seven matrices.
     lamp.shadow_layer = 2;
-    try testing.expectError(error.ShadowLayerOutOfRange, gpu.validateFrameContents(capacity, .{
+    try testing.expectError(error.ShadowLayerOutOfRange, gpu.frame_set.validate(capacity, .{
         .camera = any_camera,
         .models = &.{},
         .joints = &.{},
@@ -189,7 +189,7 @@ test "a light's shadow layers must lie inside the frame's matrices" {
 
     // Near the top of u32, where a sum would wrap below the count.
     spot.shadow_layer = std.math.maxInt(u32) - 1;
-    try testing.expectError(error.ShadowLayerOutOfRange, gpu.validateFrameContents(capacity, .{
+    try testing.expectError(error.ShadowLayerOutOfRange, gpu.frame_set.validate(capacity, .{
         .camera = any_camera,
         .models = &.{},
         .joints = &.{},
@@ -198,9 +198,9 @@ test "a light's shadow layers must lie inside the frame's matrices" {
     }));
 
     // A kind with no local map.
-    var sun = gpu.LightUniform.directional(.{ 1, 1, 1 }, 3, .{ 0, -1, 0 });
+    var sun = gpu.uniforms.Light.directional(.{ 1, 1, 1 }, 3, .{ 0, -1, 0 });
     sun.shadow_layer = 0;
-    try testing.expectError(error.ShadowLayerOutOfRange, gpu.validateFrameContents(capacity, .{
+    try testing.expectError(error.ShadowLayerOutOfRange, gpu.frame_set.validate(capacity, .{
         .camera = any_camera,
         .models = &.{},
         .joints = &.{},
@@ -208,8 +208,8 @@ test "a light's shadow layers must lie inside the frame's matrices" {
         .shadow_view_projections = &seven,
     }));
 
-    const too_many: [gpu.max_shadow_layers + 1]gpu.Mat4 = @splat(identity);
-    try testing.expectError(error.ShadowLayerCapacityExceeded, gpu.validateFrameContents(capacity, .{
+    const too_many: [gpu.uniforms.max_shadow_layers + 1]gpu.Mat4 = @splat(identity);
+    try testing.expectError(error.ShadowLayerCapacityExceeded, gpu.frame_set.validate(capacity, .{
         .camera = any_camera,
         .models = &.{},
         .joints = &.{},
@@ -219,45 +219,45 @@ test "a light's shadow layers must lie inside the frame's matrices" {
 }
 
 test "previous joints must match the current pose length" {
-    const joints: [2]gpu.Joint = @splat(gpu.mat4(zm.identity()));
-    var frame: gpu.FrameContents = .{
+    const joints: [2]gpu.frame_set.Joint = @splat(gpu.mat4(zm.identity()));
+    var frame: gpu.frame_set.FrameSet.Frame = .{
         .camera = any_camera,
         .models = &.{},
         .joints = &joints,
         .previous_joints = &joints,
         .lights = &.{},
     };
-    const capacity: gpu.FrameCapacity = .{ .instances = 0, .joints = 2 };
-    try gpu.validateFrameContents(capacity, frame);
+    const capacity: gpu.frame_set.Capacity = .{ .instances = 0, .joints = 2 };
+    try gpu.frame_set.validate(capacity, frame);
     frame.previous_joints = joints[0..1];
-    try testing.expectError(error.PreviousJointCountMismatch, gpu.validateFrameContents(capacity, frame));
+    try testing.expectError(error.PreviousJointCountMismatch, gpu.frame_set.validate(capacity, frame));
     frame.joints = &.{};
-    try testing.expectError(error.PreviousJointCountMismatch, gpu.validateFrameContents(capacity, frame));
+    try testing.expectError(error.PreviousJointCountMismatch, gpu.frame_set.validate(capacity, frame));
     frame.previous_joints = &.{};
-    try gpu.validateFrameContents(capacity, frame);
+    try gpu.frame_set.validate(capacity, frame);
 }
 
 test "joint poses occupy consecutive live runs within a doubled ring" {
     const sentinel = gpu.mat4(zm.translation(-1, -1, -1));
-    var storage: [8]gpu.Joint = @splat(sentinel);
-    const current = [_]gpu.Joint{ gpu.mat4(zm.translation(1, 0, 0)), gpu.mat4(zm.translation(2, 0, 0)) };
-    const previous = [_]gpu.Joint{ gpu.mat4(zm.translation(3, 0, 0)), gpu.mat4(zm.translation(4, 0, 0)) };
-    gpu.writeJointPoses(&storage, &current, &previous);
-    try testing.expectEqualSlices(gpu.Joint, &current, storage[0..2]);
-    try testing.expectEqualSlices(gpu.Joint, &previous, storage[2..4]);
+    var storage: [8]gpu.frame_set.Joint = @splat(sentinel);
+    const current = [_]gpu.frame_set.Joint{ gpu.mat4(zm.translation(1, 0, 0)), gpu.mat4(zm.translation(2, 0, 0)) };
+    const previous = [_]gpu.frame_set.Joint{ gpu.mat4(zm.translation(3, 0, 0)), gpu.mat4(zm.translation(4, 0, 0)) };
+    gpu.frame_set.writeJointPoses(&storage, &current, &previous);
+    try testing.expectEqualSlices(gpu.frame_set.Joint, &current, storage[0..2]);
+    try testing.expectEqualSlices(gpu.frame_set.Joint, &previous, storage[2..4]);
     for (storage[4..]) |joint| try testing.expectEqual(sentinel, joint);
-    gpu.writeJointPoses(&storage, &.{}, &.{});
-    try testing.expectEqualSlices(gpu.Joint, &previous, storage[2..4]);
+    gpu.frame_set.writeJointPoses(&storage, &.{}, &.{});
+    try testing.expectEqualSlices(gpu.frame_set.Joint, &previous, storage[2..4]);
 
     var frame_set: gpu.FrameSet = undefined;
     frame_set.instances.count = 3;
     frame_set.joints.count = storage.len;
-    try testing.expectEqual(gpu.FrameCapacity{ .instances = 3, .joints = 4 }, frame_set.capacity());
+    try testing.expectEqual(gpu.frame_set.Capacity{ .instances = 3, .joints = 4 }, frame_set.capacity());
 }
 
 test "clipped lights require finite ordered bounds even without shadows" {
-    var lamp = gpu.LightUniform.point(.{ 1, 1, 1 }, 5, .{ 0, 2, 0 }, 8);
-    var frame: gpu.FrameContents = .{
+    var lamp = gpu.uniforms.Light.point(.{ 1, 1, 1 }, 5, .{ 0, 2, 0 }, 8);
+    var frame: gpu.frame_set.FrameSet.Frame = .{
         .camera = any_camera,
         .models = &.{},
         .joints = &.{},
@@ -267,54 +267,54 @@ test "clipped lights require finite ordered bounds even without shadows" {
     lamp.clip_enabled = 1;
     lamp.clip_min = .{ -1, -1, -1 };
     lamp.clip_max = .{ 1, 1, 1 };
-    const capacity: gpu.FrameCapacity = .{ .instances = 0, .joints = 0 };
-    try gpu.validateFrameContents(capacity, frame);
+    const capacity: gpu.frame_set.Capacity = .{ .instances = 0, .joints = 0 };
+    try gpu.frame_set.validate(capacity, frame);
     for (0..3) |axis| {
         lamp.clip_min[axis] = 2;
-        try testing.expectError(error.InvalidLightClip, gpu.validateFrameContents(capacity, frame));
+        try testing.expectError(error.InvalidLightClip, gpu.frame_set.validate(capacity, frame));
         lamp.clip_min[axis] = std.math.nan(f32);
-        try testing.expectError(error.InvalidLightClip, gpu.validateFrameContents(capacity, frame));
+        try testing.expectError(error.InvalidLightClip, gpu.frame_set.validate(capacity, frame));
         lamp.clip_min[axis] = -1;
         lamp.clip_max[axis] = std.math.inf(f32);
-        try testing.expectError(error.InvalidLightClip, gpu.validateFrameContents(capacity, frame));
+        try testing.expectError(error.InvalidLightClip, gpu.frame_set.validate(capacity, frame));
         lamp.clip_max[axis] = 1;
     }
     lamp.clip_min = lamp.clip_max;
-    try gpu.validateFrameContents(capacity, frame);
+    try gpu.frame_set.validate(capacity, frame);
     lamp.clip_enabled = 0;
     lamp.clip_min[0] = std.math.nan(f32);
-    try gpu.validateFrameContents(capacity, frame);
+    try gpu.frame_set.validate(capacity, frame);
 }
 
 test "occluders reject excess count, nonfinite or inverted boxes and invalid radius" {
-    const box: gpu.OccluderBox = .{ .min = .{ 0, 0, 0 }, .max = .{ 1, 1, 1 } };
+    const box: gpu.uniforms.OccluderBox = .{ .min = .{ 0, 0, 0 }, .max = .{ 1, 1, 1 } };
     var frame: gpu.FrameSet.Frame = .{ .camera = any_camera, .models = &.{}, .joints = &.{}, .lights = &.{} };
-    const capacity: gpu.FrameCapacity = .{ .instances = 0, .joints = 0 };
-    const full: [gpu.max_occluders]gpu.OccluderBox = @splat(box);
+    const capacity: gpu.frame_set.Capacity = .{ .instances = 0, .joints = 0 };
+    const full: [gpu.uniforms.max_occluders]gpu.uniforms.OccluderBox = @splat(box);
     frame.box_occlusion.boxes = &full;
-    try gpu.validateFrameContents(capacity, frame);
-    const excess: [gpu.max_occluders + 1]gpu.OccluderBox = @splat(box);
+    try gpu.frame_set.validate(capacity, frame);
+    const excess: [gpu.uniforms.max_occluders + 1]gpu.uniforms.OccluderBox = @splat(box);
     frame.box_occlusion.boxes = &excess;
-    try testing.expectError(error.OccluderCapacityExceeded, gpu.validateFrameContents(capacity, frame));
+    try testing.expectError(error.OccluderCapacityExceeded, gpu.frame_set.validate(capacity, frame));
     for (0..3) |axis| {
         var bad = box;
         bad.min[axis] = 2;
         frame.box_occlusion.boxes = &.{bad};
-        try testing.expectError(error.InvalidOccluderBox, gpu.validateFrameContents(capacity, frame));
+        try testing.expectError(error.InvalidOccluderBox, gpu.frame_set.validate(capacity, frame));
         for ([_]f32{ std.math.nan(f32), std.math.inf(f32), -std.math.inf(f32) }) |value| {
             bad = box;
             bad.min[axis] = value;
             frame.box_occlusion.boxes = &.{bad};
-            try testing.expectError(error.InvalidOccluderBox, gpu.validateFrameContents(capacity, frame));
+            try testing.expectError(error.InvalidOccluderBox, gpu.frame_set.validate(capacity, frame));
             bad = box;
             bad.max[axis] = value;
             frame.box_occlusion.boxes = &.{bad};
-            try testing.expectError(error.InvalidOccluderBox, gpu.validateFrameContents(capacity, frame));
+            try testing.expectError(error.InvalidOccluderBox, gpu.frame_set.validate(capacity, frame));
         }
     }
     frame.box_occlusion.boxes = &.{box};
     for ([_]f32{ 0, -1, std.math.nan(f32), std.math.inf(f32) }) |radius| {
         frame.box_occlusion.radius = radius;
-        try testing.expectError(error.InvalidOcclusionRadius, gpu.validateFrameContents(capacity, frame));
+        try testing.expectError(error.InvalidOcclusionRadius, gpu.frame_set.validate(capacity, frame));
     }
 }

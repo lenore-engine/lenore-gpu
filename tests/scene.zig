@@ -3,11 +3,11 @@ const vk = @import("vulkan");
 const gpu = @import("lenore-gpu");
 
 const testing = std.testing;
-const pass = gpu.MainPass;
+const pass = gpu.main_pass;
 
 // Handles are only compared here, never dereferenced, so distinct synthetic
 // ones are enough to tell the two attachments apart.
-const target: gpu.MainPassTarget = .{
+const target: gpu.main_pass.Target = .{
     .hdr_image = @fromBackingInt(@intCast(1)),
     .hdr_view = @fromBackingInt(@intCast(2)),
     .depth_image = @fromBackingInt(@intCast(3)),

@@ -3,7 +3,7 @@ const vk = @import("vulkan");
 const gpu = @import("lenore-gpu");
 
 const testing = std.testing;
-const clouds = gpu.CloudPass;
+const clouds = gpu.clouds;
 
 test "the march is one texel per 4x4 block, rounding up, never empty" {
     try testing.expectEqual(vk.Extent2D{ .width = 480, .height = 300 }, clouds.marchExtent(.{ .width = 1920, .height = 1200 }));

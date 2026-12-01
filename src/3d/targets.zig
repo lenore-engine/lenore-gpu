@@ -8,9 +8,9 @@
 //
 // No prepass and no history, so these are the only frame-sized images the
 // frame owns. Depth stays sampled because the application's after-main hooks
-// read it, as they do on the stage-6 frame.
+// read it, as they do on the reference renderer (`renderer.zig`).
 //
-// The formats are `attachment.zig`'s choice, the same as the stage-6 frame's:
+// The formats are `attachment.zig`'s choice, the same as the reference renderer's:
 // a pipeline built against one frame's targets builds against the other's.
 
 const vk = @import("vulkan");
@@ -45,7 +45,7 @@ pub const display_format: vk.Format = .r8g8b8a8_unorm;
 // The fog at half the render extent each way, rounded up so its last texel
 // still covers the colour's last. A fog is smooth over the picture, and its
 // march, two octaves of noise per volume at every step, was most of a frame
-// inside a room-sized volume (Rogue: 5.84 ms of 7.33 at 643x403). The output
+// inside a room-sized volume (5.84 ms of 7.33 at 643x403 on a Radeon 780M). The output
 // pass brings it back to the colour's extent, weighing each fog texel by how
 // near its depth is to the texel it lands on, so a figure standing in the fog
 // does not pick up the fog behind it at its edge.

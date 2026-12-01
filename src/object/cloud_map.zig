@@ -25,7 +25,7 @@ pub const bindings = [_]descriptors.Binding{
 
 // Repeating on every axis, which is the whole point of all four, and
 // linear. No mip chains: the far layer that would alias is the part the haze
-// takes, which has not been looked at on a device yet.
+// takes.
 pub const sampler_config: SamplerConfig = .{
     .mag_filter = .linear,
     .min_filter = .linear,

@@ -17,7 +17,7 @@ const Tracked = struct {
     }
 };
 
-const Queue = gpu.Retirement(Tracked);
+const Queue = gpu.retirement.Retirement(Tracked);
 
 fn freshQueue(slots: usize) !Queue {
     destroyed = 0;

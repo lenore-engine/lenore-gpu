@@ -109,8 +109,8 @@ pub const Frame = struct {
 };
 
 // The new frame's weight at a pixel one of its samples lands on. A tenth
-// gathers about ten frames; judged on Reclaim at three quarters of 2560x1600,
-// in motion, with no loss of detail seen.
+// gathers about ten frames; judged at three quarters of 2560x1600, in
+// motion, with no loss of detail seen.
 pub const blend: f32 = 0.1;
 
 // Device coordinates span two across the target, so one of their units is

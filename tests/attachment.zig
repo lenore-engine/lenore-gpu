@@ -19,10 +19,10 @@ test "the first candidate the device carries is the one taken" {
 
     try testing.expectEqual(
         vk.Format.d32_sfloat,
-        gpu.attachmentFirstSupported(
+        gpu.attachment.firstSupported(
             &candidates,
             &.{ depth_feature, depth_feature, depth_feature },
-            gpu.Attachment.depth_usage,
+            gpu.attachment.depth_usage,
         ),
     );
 
@@ -30,18 +30,18 @@ test "the first candidate the device carries is the one taken" {
     // can end: dropping the first has to reach the second, not the third.
     try testing.expectEqual(
         vk.Format.x8_d24_unorm_pack32,
-        gpu.attachmentFirstSupported(
+        gpu.attachment.firstSupported(
             &candidates,
             &.{ none, depth_feature, depth_feature },
-            gpu.Attachment.depth_usage,
+            gpu.attachment.depth_usage,
         ),
     );
     try testing.expectEqual(
         vk.Format.d16_unorm,
-        gpu.attachmentFirstSupported(
+        gpu.attachment.firstSupported(
             &candidates,
             &.{ none, none, depth_feature },
-            gpu.Attachment.depth_usage,
+            gpu.attachment.depth_usage,
         ),
     );
 }
@@ -49,10 +49,10 @@ test "the first candidate the device carries is the one taken" {
 test "a device carrying no candidate names nothing rather than the last one" {
     try testing.expectEqual(
         @as(?vk.Format, null),
-        gpu.attachmentFirstSupported(
-            &gpu.Attachment.depth_candidates,
+        gpu.attachment.firstSupported(
+            &gpu.attachment.depth_candidates,
             &.{ none, none, none },
-            gpu.Attachment.depth_usage,
+            gpu.attachment.depth_usage,
         ),
     );
 }
@@ -64,10 +64,10 @@ test "a depth candidate has to carry sampling as well" {
 
     try testing.expectEqual(
         vk.Format.x8_d24_unorm_pack32,
-        gpu.attachmentFirstSupported(
-            &gpu.Attachment.depth_candidates,
+        gpu.attachment.firstSupported(
+            &gpu.attachment.depth_candidates,
             &.{ attach_only, depth_feature, depth_feature },
-            gpu.Attachment.depth_usage,
+            gpu.attachment.depth_usage,
         ),
     );
 }
@@ -79,10 +79,10 @@ test "an HDR candidate has to carry both of its usages" {
 
     try testing.expectEqual(
         vk.Format.r16g16b16a16_sfloat,
-        gpu.attachmentFirstSupported(
-            &gpu.Attachment.hdr_candidates,
+        gpu.attachment.firstSupported(
+            &gpu.attachment.hdr_candidates,
             &.{ render_only, hdr_features },
-            gpu.Attachment.hdr_usage,
+            gpu.attachment.hdr_usage,
         ),
     );
 }
@@ -91,11 +91,11 @@ test "the preferred formats are the narrow ones" {
     // Bandwidth is the reason the order is what it is, so the order is the
     // thing worth pinning: 32 bits per pixel ahead of 64, and depth without a
     // stencil that nothing uses.
-    try testing.expectEqual(vk.Format.b10g11r11_ufloat_pack32, gpu.Attachment.hdr_candidates[0]);
-    try testing.expectEqual(vk.Format.r16g16b16a16_sfloat, gpu.Attachment.hdr_candidates[1]);
-    try testing.expectEqual(vk.Format.d32_sfloat, gpu.Attachment.depth_candidates[0]);
+    try testing.expectEqual(vk.Format.b10g11r11_ufloat_pack32, gpu.attachment.hdr_candidates[0]);
+    try testing.expectEqual(vk.Format.r16g16b16a16_sfloat, gpu.attachment.hdr_candidates[1]);
+    try testing.expectEqual(vk.Format.d32_sfloat, gpu.attachment.depth_candidates[0]);
 
-    for (gpu.Attachment.depth_candidates) |format| {
+    for (gpu.attachment.depth_candidates) |format| {
         try testing.expect(format != .d32_sfloat_s8_uint);
         try testing.expect(format != .d24_unorm_s8_uint);
     }
@@ -104,15 +104,15 @@ test "the preferred formats are the narrow ones" {
 test "depth and colour are both sampled after the pass that writes them" {
     // Depth is read by the application once the main pass closes, and the HDR
     // target without it could not be tonemapped.
-    try testing.expect(gpu.Attachment.depth_usage.sampled_bit);
-    try testing.expect(gpu.Attachment.hdr_usage.sampled_bit);
-    try testing.expect(gpu.Attachment.hdr_usage.color_attachment_bit);
-    try testing.expect(gpu.Attachment.depth_usage.depth_stencil_attachment_bit);
+    try testing.expect(gpu.attachment.depth_usage.sampled_bit);
+    try testing.expect(gpu.attachment.hdr_usage.sampled_bit);
+    try testing.expect(gpu.attachment.hdr_usage.color_attachment_bit);
+    try testing.expect(gpu.attachment.depth_usage.depth_stencil_attachment_bit);
 }
 
 test "the attachment constructors are reached by the compiler" {
-    _ = &gpu.Attachment.createDepth;
-    _ = &gpu.Attachment.createHdr;
-    _ = &gpu.attachmentDepthFormat;
-    _ = &gpu.attachmentHdrFormat;
+    _ = &gpu.attachment.createDepth;
+    _ = &gpu.attachment.createHdr;
+    _ = &gpu.attachment.depthFormat;
+    _ = &gpu.attachment.hdrFormat;
 }

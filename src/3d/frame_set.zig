@@ -3,10 +3,10 @@
 // dynamic descriptor, so the set is written once and a frame is chosen by the
 // offsets it is bound with.
 //
-// Smaller than the stage-6 frame set by what frame zero does not read: no
-// light list, local shadows, probes, clouds or previous poses. The joints
-// ring holds the current pose only; an instance's `joint_base` counts from
-// its start.
+// Smaller than the reference renderer's frame set (`binding/frame_set.zig`) by
+// what frame zero does not read: no light list, local shadows, probes, clouds
+// or previous poses. The joints ring holds the current pose only; an
+// instance's `joint_base` counts from its start.
 
 const std = @import("std");
 const vk = @import("vulkan");

@@ -1,7 +1,7 @@
 const std = @import("std");
 const gpu = @import("lenore-gpu");
 const testing = std.testing;
-const sss = gpu.ScreenShadow;
+const sss = gpu.screen_shadow;
 
 test "depth sampling reaches compute and returns to a writable attachment" {
     const read = sss.depthToRead(.null_handle);

@@ -12,7 +12,7 @@ const testing = std.testing;
 // freedom rests on review of those methods; this only catches the cheapest way
 // to lose it.
 const frame_types = [_]type{
-    gpu.MaterialStorage,
+    gpu.materials.MaterialStorage,
     gpu.Mesh,
 };
 

@@ -3,9 +3,9 @@ const gpu = @import("lenore-gpu");
 const res = @import("lenore-resources");
 
 const testing = std.testing;
-const MaterialData = gpu.MaterialData;
+const MaterialData = gpu.materials.MaterialData;
 const MaterialInfo = res.MaterialInfo;
-const TextureSlot = gpu.MaterialTextureSlot;
+const TextureSlot = gpu.materials.TextureSlot;
 
 // Resolving the type is what makes its comptime layout asserts run. Without a
 // use like this one they are inert: aliasing a type in root.zig does not resolve

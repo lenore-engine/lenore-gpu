@@ -157,8 +157,9 @@ pub const sampled_layout: vk.ImageLayout = .shader_read_only_optimal;
 // Not the image. The registry never creates or destroys one: it stores the two
 // handles a descriptor is written from and the owner of the image keeps it
 // alive for as long as it is registered. That keeps "who destroys this" a
-// property of whoever made it, which for the white texel is the texture cache
-// and for a glyph atlas will be whoever builds one.
+// property of whoever made it: the texture cache for the white texel, and for
+// a glyph atlas the engine, or the two-dimensional device, that creates its
+// image.
 const Registered = struct {
     view: vk.ImageView,
     sampler: vk.Sampler,

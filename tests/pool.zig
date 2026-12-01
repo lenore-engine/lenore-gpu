@@ -1,5 +1,5 @@
 const std = @import("std");
-const ResourcePool = @import("lenore-gpu").ResourcePool;
+const ResourcePool = @import("lenore-gpu").pool.ResourcePool;
 
 const testing = std.testing;
 

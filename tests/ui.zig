@@ -15,7 +15,7 @@ test "the overlay declares the vertex the draw list is written in" {
     // The bindings and the offsets are read off `res.Vertex2D` rather than
     // written again, so this holds the formats, which are the part that is
     // stated rather than derived.
-    const input = gpu.uiVertexInput;
+    const input = gpu.ui.vertex_input;
     try testing.expectEqual(1, input.binding_count);
     try testing.expectEqual(@sizeOf(res.Vertex2D), input.bindings[0].stride);
     try testing.expectEqual(vk.VertexInputRate.vertex, input.bindings[0].input_rate);
@@ -43,35 +43,35 @@ test "the overlay declares the vertex the draw list is written in" {
 // index buffer that describes the wrong stride, and the picture would be
 // geometry read from the middle of itself.
 test "the bound index width follows the declaration rather than restating it" {
-    try testing.expectEqual(vk.IndexType.uint32, gpu.uiIndexType);
+    try testing.expectEqual(vk.IndexType.uint32, gpu.ui.index_type);
     try testing.expectEqual(u32, res.DrawIndex);
 }
 
 // The fragment stage reads `kind`, and a push of it alone has to name every
 // stage of the one range its bytes fall in.
 test "both stages read the push block, through one range" {
-    try testing.expectEqual(16, @sizeOf(gpu.UiPushConstants));
-    try testing.expectEqual(@sizeOf(gpu.UiPushConstants), gpu.uiPushConstantRange.size);
-    try testing.expectEqual(0, gpu.uiPushConstantRange.offset);
-    try testing.expect(gpu.uiPushConstantRange.stage_flags.vertex_bit);
-    try testing.expect(gpu.uiPushConstantRange.stage_flags.fragment_bit);
+    try testing.expectEqual(16, @sizeOf(gpu.ui.PushConstants));
+    try testing.expectEqual(@sizeOf(gpu.ui.PushConstants), gpu.ui.push_constant_range.size);
+    try testing.expectEqual(0, gpu.ui.push_constant_range.offset);
+    try testing.expect(gpu.ui.push_constant_range.stage_flags.vertex_bit);
+    try testing.expect(gpu.ui.push_constant_range.stage_flags.fragment_bit);
 }
 
 // The shader compares against these numbers, and a push carries the backing
 // integer.
 test "an image kind is pushed as the number the shader compares against" {
-    try testing.expectEqual(0, @backingInt(gpu.UiImageKind.coverage));
-    try testing.expectEqual(1, @backingInt(gpu.UiImageKind.colour));
+    try testing.expectEqual(0, @backingInt(gpu.ui.ImageKind.coverage));
+    try testing.expectEqual(1, @backingInt(gpu.ui.ImageKind.colour));
 }
 
 test "the shader is handed the reciprocal, so a vertex costs no divide" {
-    const inverse = gpu.uiInverseExtent(.{ .width = 1280, .height = 720 });
+    const inverse = gpu.ui.inverseExtent(.{ .width = 1280, .height = 720 });
     try testing.expectApproxEqAbs(1.0 / 1280.0, inverse[0], 1e-9);
     try testing.expectApproxEqAbs(1.0 / 720.0, inverse[1], 1e-9);
 }
 
 test "a clip inside the target becomes exactly itself" {
-    const scissor = gpu.uiScissorFor(clip(10, 20, 30, 40), target).?;
+    const scissor = gpu.ui.scissorFor(clip(10, 20, 30, 40), target).?;
     try testing.expectEqual(10, scissor.offset.x);
     try testing.expectEqual(20, scissor.offset.y);
     try testing.expectEqual(30, scissor.extent.width);
@@ -83,7 +83,7 @@ test "a fractional clip rounds outward, never inward" {
     // Rounding inward here would clip the edge pixel of geometry the clip is
     // meant to admit, which is a seam along every panel under a fractional
     // content scale.
-    const scissor = gpu.uiScissorFor(clip(1.5, 1.5, 3, 3), target).?;
+    const scissor = gpu.ui.scissorFor(clip(1.5, 1.5, 3, 3), target).?;
     try testing.expectEqual(1, scissor.offset.x);
     try testing.expectEqual(1, scissor.offset.y);
     try testing.expectEqual(4, scissor.extent.width);
@@ -98,31 +98,31 @@ test "a fractional clip rounds outward, never inward" {
 test "a clip hanging off an edge is clamped, not made negative" {
     // VkRect2D carries a signed origin, so a negative one is representable and
     // is exactly what a scissor may not have.
-    const over_left = gpu.uiScissorFor(clip(-10, -10, 20, 20), target).?;
+    const over_left = gpu.ui.scissorFor(clip(-10, -10, 20, 20), target).?;
     try testing.expectEqual(0, over_left.offset.x);
     try testing.expectEqual(0, over_left.offset.y);
     try testing.expectEqual(10, over_left.extent.width);
     try testing.expectEqual(10, over_left.extent.height);
 
-    const over_right = gpu.uiScissorFor(clip(95, 95, 20, 20), target).?;
+    const over_right = gpu.ui.scissorFor(clip(95, 95, 20, 20), target).?;
     try testing.expectEqual(95, over_right.offset.x);
     try testing.expectEqual(5, over_right.extent.width);
     try testing.expectEqual(5, over_right.extent.height);
 }
 
 test "a clip covering no pixel of the target is no draw at all" {
-    try testing.expectEqual(null, gpu.uiScissorFor(clip(200, 0, 10, 10), target));
-    try testing.expectEqual(null, gpu.uiScissorFor(clip(0, 200, 10, 10), target));
-    try testing.expectEqual(null, gpu.uiScissorFor(clip(-50, 0, 10, 10), target));
-    try testing.expectEqual(null, gpu.uiScissorFor(clip(0, 0, 0, 10), target));
-    try testing.expectEqual(null, gpu.uiScissorFor(clip(0, 0, 10, 0), target));
+    try testing.expectEqual(null, gpu.ui.scissorFor(clip(200, 0, 10, 10), target));
+    try testing.expectEqual(null, gpu.ui.scissorFor(clip(0, 200, 10, 10), target));
+    try testing.expectEqual(null, gpu.ui.scissorFor(clip(-50, 0, 10, 10), target));
+    try testing.expectEqual(null, gpu.ui.scissorFor(clip(0, 0, 0, 10), target));
+    try testing.expectEqual(null, gpu.ui.scissorFor(clip(0, 0, 10, 0), target));
 }
 
 test "a clip that outlived its target is clamped to what the target is now" {
     // The producer validated the clip against the extent it laid out for, and
     // the swapchain can have shrunk between then and here.
     const smaller: vk.Extent2D = .{ .width = 16, .height = 16 };
-    const scissor = gpu.uiScissorFor(clip(0, 0, 1000, 1000), smaller).?;
+    const scissor = gpu.ui.scissorFor(clip(0, 0, 1000, 1000), smaller).?;
     try testing.expectEqual(0, scissor.offset.x);
     try testing.expectEqual(16, scissor.extent.width);
     try testing.expectEqual(16, scissor.extent.height);
@@ -134,22 +134,22 @@ test "a non-finite clip yields the target rather than an out-of-range cast" {
     // below in range without a check: in ReleaseFast an `@intFromFloat` of a
     // NaN is undefined behaviour rather than a panic.
     const nan = std.math.nan(f32);
-    const scissor = gpu.uiScissorFor(clip(nan, nan, 10, 10), target).?;
+    const scissor = gpu.ui.scissorFor(clip(nan, nan, 10, 10), target).?;
     try testing.expectEqual(0, scissor.offset.x);
     try testing.expectEqual(0, scissor.offset.y);
     try testing.expectEqual(100, scissor.extent.width);
     try testing.expectEqual(100, scissor.extent.height);
 
-    const infinite = gpu.uiScissorFor(clip(0, 0, std.math.inf(f32), 10), target).?;
+    const infinite = gpu.ui.scissorFor(clip(0, 0, std.math.inf(f32), 10), target).?;
     try testing.expectEqual(100, infinite.extent.width);
     try testing.expectEqual(10, infinite.extent.height);
 }
 
 test "the image binding is one sampled image the fragment stage reads" {
-    try testing.expectEqual(1, gpu.ui_bindings.len);
-    try testing.expectEqual(0, gpu.ui_bindings[0].slot);
-    try testing.expectEqual(vk.DescriptorType.combined_image_sampler, gpu.ui_bindings[0].kind);
-    try testing.expectEqual(1, gpu.ui_bindings[0].count);
-    try testing.expect(gpu.ui_bindings[0].stages.fragment_bit);
-    try testing.expect(!gpu.ui_bindings[0].stages.vertex_bit);
+    try testing.expectEqual(1, gpu.ui.bindings.len);
+    try testing.expectEqual(0, gpu.ui.bindings[0].slot);
+    try testing.expectEqual(vk.DescriptorType.combined_image_sampler, gpu.ui.bindings[0].kind);
+    try testing.expectEqual(1, gpu.ui.bindings[0].count);
+    try testing.expect(gpu.ui.bindings[0].stages.fragment_bit);
+    try testing.expect(!gpu.ui.bindings[0].stages.vertex_bit);
 }

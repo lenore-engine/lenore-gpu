@@ -18,8 +18,7 @@ const Allocator = std.mem.Allocator;
 // reprojection, after Guerrilla's clouds in Horizon Zero Dawn (Schneider,
 // SIGGRAPH 2015). The background reads the result through the scene set, one
 // texel per pixel. Marched per pixel inside the background it cost the main
-// pass about 4 ms of its 6 with the sky on screen (Reclaim, 780M, 1920x1200,
-// 2026-10-22).
+// pass about 4 ms of its 6 with the sky on screen (Radeon 780M, 1920x1200).
 //
 // This owns the march's two block-sized images, two histories and the result
 // at the target's size, a sampler, two descriptor sets and two pipelines. The

@@ -2,7 +2,7 @@
 // indexes by its instance, and set 2, one set per material holding its base
 // colour, the one texture this frame samples.
 //
-// The array is the stage-6 frame's record, unchanged, so a level packs and
+// The array is the reference renderer's record, unchanged, so a level packs and
 // uploads its materials once whichever frame draws them; this frame reads its
 // base colour, emission, cutoff and the base colour's transform. A texture set
 // arrives with all five of a material's images resolved, and only the first

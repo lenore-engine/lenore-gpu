@@ -6,7 +6,7 @@ const testing = std.testing;
 
 const box: res.Aabb = .{ .min = .{ -40, -2, 10 }, .max = .{ 60, 30, 210 } };
 
-fn request(vertex_capacity: u32, index_capacity: u32, bounds: res.Aabb) gpu.MeshHostWritten {
+fn request(vertex_capacity: u32, index_capacity: u32, bounds: res.Aabb) gpu.mesh.HostWritten {
     return .{
         .vertex_capacity = vertex_capacity,
         .index_capacity = index_capacity,
@@ -32,9 +32,9 @@ fn farthestCorner(corners: res.Aabb, centre: res.Vec3) f32 {
 }
 
 test "a host-written mesh has room for a vertex and for an index" {
-    try testing.expectError(error.EmptyMesh, gpu.validateHostWrittenMesh(request(0, 6, box)));
-    try testing.expectError(error.EmptyMesh, gpu.validateHostWrittenMesh(request(4, 0, box)));
-    _ = try gpu.validateHostWrittenMesh(request(1, 1, box));
+    try testing.expectError(error.EmptyMesh, gpu.mesh.validateHostWritten(request(0, 6, box)));
+    try testing.expectError(error.EmptyMesh, gpu.mesh.validateHostWritten(request(4, 0, box)));
+    _ = try gpu.mesh.validateHostWritten(request(1, 1, box));
 }
 
 test "a host-written mesh's box is finite and not inverted" {
@@ -56,18 +56,18 @@ test "a host-written mesh's box is finite and not inverted" {
         .{ .min = .{ 0, 0, 0 }, .max = .{ 1e20, 0, 0 } },
     };
     for (refused) |bounds| {
-        try testing.expectError(error.InvalidBounds, gpu.validateHostWrittenMesh(request(4, 6, bounds)));
+        try testing.expectError(error.InvalidBounds, gpu.mesh.validateHostWritten(request(4, 6, bounds)));
     }
 
     // A point is a box with nothing inside it but itself.
     const point: res.Aabb = .{ .min = .{ 4, 5, 6 }, .max = .{ 4, 5, 6 } };
-    const bounds = try gpu.validateHostWrittenMesh(request(4, 6, point));
+    const bounds = try gpu.mesh.validateHostWritten(request(4, 6, point));
     try testing.expectEqual(point.min, bounds.sphere.centre);
     try testing.expectEqual(@as(f32, 0), bounds.sphere.radius);
 }
 
 test "a host-written mesh's sphere holds the box it was given" {
-    const bounds = try gpu.validateHostWrittenMesh(request(4, 6, box));
+    const bounds = try gpu.mesh.validateHostWritten(request(4, 6, box));
     try testing.expectEqual(box.min, bounds.box.min);
     try testing.expectEqual(box.max, bounds.box.max);
     try testing.expectEqual(res.Vec3{ 10, 14, 110 }, bounds.sphere.centre);
@@ -89,7 +89,7 @@ test "a host-written mesh's sphere holds its box when the centre is rounded" {
         .{ .min = @splat(1e6), .max = @splat(1000000.1875) },
     };
     for (rounded) |corners| {
-        const bounds = try gpu.validateHostWrittenMesh(request(4, 6, corners));
+        const bounds = try gpu.mesh.validateHostWritten(request(4, 6, corners));
         try testing.expect(farthestCorner(corners, bounds.sphere.centre) <= bounds.sphere.radius);
     }
 }

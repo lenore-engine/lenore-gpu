@@ -9,7 +9,7 @@ const fragment: vk.ShaderStageFlags = .{ .fragment_bit = true };
 
 // The set the first lit frame needs, as the shader will declare it: the
 // per-frame buffers carry a dynamic offset so that one set serves every frame.
-const frame_set = [_]gpu.DescriptorBinding{
+const frame_set = [_]gpu.descriptors.Binding{
     .{ .slot = 0, .name = "camera", .kind = .uniform_buffer_dynamic, .stages = vertex },
     .{ .slot = 1, .name = "instances", .kind = .storage_buffer_dynamic, .stages = vertex },
     .{ .slot = 2, .name = "lights", .kind = .uniform_buffer_dynamic, .stages = fragment },
@@ -17,7 +17,7 @@ const frame_set = [_]gpu.DescriptorBinding{
 };
 
 test "descriptors of one type are summed into a single pool entry" {
-    const sizes = gpu.DescriptorSets(&frame_set).pool_sizes_per_set;
+    const sizes = gpu.descriptors.Sets(&frame_set).pool_sizes_per_set;
 
     // Four bindings, three types: the two dynamic uniform buffers merge.
     try testing.expectEqual(@as(usize, 3), sizes.len);
@@ -32,11 +32,11 @@ test "descriptors of one type are summed into a single pool entry" {
 test "an array binding contributes its whole length" {
     // The material set: five textures behind one slot, which is one binding and
     // five descriptors. Counting bindings here would undersize the pool by four.
-    const material_set = [_]gpu.DescriptorBinding{
+    const material_set = [_]gpu.descriptors.Binding{
         .{ .slot = 0, .name = "textures", .kind = .combined_image_sampler, .stages = fragment, .count = 5 },
         .{ .slot = 1, .name = "extra", .kind = .storage_buffer, .stages = vertex },
     };
-    const sizes = gpu.DescriptorSets(&material_set).pool_sizes_per_set;
+    const sizes = gpu.descriptors.Sets(&material_set).pool_sizes_per_set;
 
     try testing.expectEqual(@as(usize, 2), sizes.len);
     try testing.expectEqual(@as(u32, 5), sizes[0].descriptor_count);
@@ -47,10 +47,10 @@ test "the layout mirrors the binding list entry for entry" {
     // An array binding is in the list on purpose: a layout that reports one
     // descriptor where the pool was sized for five is a mismatch the pool sizes
     // alone cannot show.
-    const mixed = frame_set ++ [_]gpu.DescriptorBinding{
+    const mixed = frame_set ++ [_]gpu.descriptors.Binding{
         .{ .slot = 4, .name = "atlas", .kind = .combined_image_sampler, .stages = fragment, .count = 5 },
     };
-    const entries = gpu.DescriptorSets(&mixed).layout_bindings;
+    const entries = gpu.descriptors.Sets(&mixed).layout_bindings;
 
     try testing.expectEqual(mixed.len, entries.len);
     for (mixed, entries) |binding, entry| {
@@ -65,10 +65,10 @@ test "the layout mirrors the binding list entry for entry" {
 test "a set of one binding is the shape every backend pass wants" {
     // The sequence this type exists to remove: one uniform binding, sized for
     // as many sets as the caller asks for.
-    const single = [_]gpu.DescriptorBinding{
+    const single = [_]gpu.descriptors.Binding{
         .{ .slot = 0, .name = "block", .kind = .uniform_buffer, .stages = fragment },
     };
-    const sizes = gpu.DescriptorSets(&single).pool_sizes_per_set;
+    const sizes = gpu.descriptors.Sets(&single).pool_sizes_per_set;
 
     try testing.expectEqual(@as(usize, 1), sizes.len);
     try testing.expectEqual(@as(u32, 1), sizes[0].descriptor_count);
@@ -76,12 +76,12 @@ test "a set of one binding is the shape every backend pass wants" {
 
 test "the group's own methods are reached by the compiler" {
     // Each one needs a device to call, and a test reaches only what it calls.
-    const Group = gpu.DescriptorSets(&frame_set);
+    const Group = gpu.descriptors.Sets(&frame_set);
     _ = &Group.init;
     _ = &Group.deinit;
     _ = &Group.set;
     _ = &Group.writeBuffers;
-    _ = &gpu.DescriptorSets(&sampled_set).writeImages;
+    _ = &gpu.descriptors.Sets(&sampled_set).writeImages;
 }
 
 // A buffer whose only read field is its handle. Building the write is arithmetic
@@ -94,18 +94,18 @@ fn handled(id: u64) gpu.Buffer {
     return buffer;
 }
 
-const sampled_set = [_]gpu.DescriptorBinding{
+const sampled_set = [_]gpu.descriptors.Binding{
     .{ .slot = 0, .name = "first", .kind = .combined_image_sampler, .stages = fragment },
     .{ .slot = 1, .name = "second", .kind = .combined_image_sampler, .stages = fragment },
 };
 
-const mixed_acceleration_set = [_]gpu.DescriptorBinding{
+const mixed_acceleration_set = [_]gpu.descriptors.Binding{
     .{ .slot = 0, .name = "data", .kind = .storage_buffer, .stages = .{ .compute_bit = true } },
     .{ .slot = 1, .name = "scene", .kind = .acceleration_structure_khr, .stages = .{ .compute_bit = true } },
 };
 
 test "a buffer write is keyed by binding name, not by position" {
-    const Group = gpu.DescriptorSets(&frame_set);
+    const Group = gpu.descriptors.Sets(&frame_set);
     var first = handled(0x11);
     var second = handled(0x22);
     var third = handled(0x33);
@@ -114,7 +114,7 @@ test "a buffer write is keyed by binding name, not by position" {
     var infos: [frame_set.len]vk.DescriptorBufferInfo = undefined;
     // Both spellings in one list, which is the case the resolution exists for: a
     // bare buffer is the whole of it, and a source that is not says so.
-    const Source = gpu.DescriptorBufferSource;
+    const Source = gpu.descriptors.BufferSource;
     // Deliberately not in the layout's order, which is the property: the name
     // chooses the slot, so a list written in any order lands the same way and
     // two entries exchanged is not a mistake that can be made.
@@ -158,14 +158,14 @@ test "one buffer can fill two slots" {
     // What a shader needs when the same storage buffer is declared read-write
     // for one stage and read-only for another. The pair is two bindings and two
     // writes, so the mapping is per binding rather than per buffer.
-    const shared = [_]gpu.DescriptorBinding{
+    const shared = [_]gpu.descriptors.Binding{
         .{ .slot = 0, .name = "shared_rw", .kind = .storage_buffer, .stages = .{ .compute_bit = true } },
         .{ .slot = 1, .name = "shared_read", .kind = .storage_buffer, .stages = fragment },
     };
     var buffer = handled(0x99);
 
     var infos: [shared.len]vk.DescriptorBufferInfo = undefined;
-    const writes = gpu.DescriptorSets(&shared).bufferWrites(.null_handle, &infos, .{
+    const writes = gpu.descriptors.Sets(&shared).bufferWrites(.null_handle, &infos, .{
         .shared_rw = &buffer,
         .shared_read = &buffer,
     });
@@ -177,7 +177,7 @@ test "one buffer can fill two slots" {
 }
 
 test "mixed buffer and acceleration writes select their own bindings" {
-    const Group = gpu.DescriptorSets(&mixed_acceleration_set);
+    const Group = gpu.descriptors.Sets(&mixed_acceleration_set);
     var data = handled(0x55);
     var buffer_infos: [1]vk.DescriptorBufferInfo = undefined;
     const buffer_writes = Group.bufferWrites(.null_handle, &buffer_infos, .{ .data = &data });
@@ -186,9 +186,9 @@ test "mixed buffer and acceleration writes select their own bindings" {
     try testing.expectEqual(@as(u32, 0), buffer_writes[0].dst_binding);
     try testing.expectEqual(@as(vk.Buffer, @fromBackingInt(@intCast(0x55))), buffer_infos[0].buffer);
 
-    var structure: gpu.AccelerationStructure = undefined;
+    var structure: gpu.acceleration.AccelerationStructure = undefined;
     structure.handle = @fromBackingInt(@intCast(0x66));
-    const source = gpu.DescriptorAccelerationSource.one(&structure);
+    const source = gpu.descriptors.AccelerationSource.one(&structure);
     var acceleration_infos: [1]vk.WriteDescriptorSetAccelerationStructureKHR = undefined;
     const acceleration_writes = try Group.accelerationWrites(
         .null_handle,
@@ -208,21 +208,21 @@ test "mixed buffer and acceleration writes select their own bindings" {
 }
 
 test "an acceleration write rejects a source count that differs from its binding" {
-    const Group = gpu.DescriptorSets(&mixed_acceleration_set);
+    const Group = gpu.descriptors.Sets(&mixed_acceleration_set);
     const no_handles = [_]vk.AccelerationStructureKHR{};
     var infos: [1]vk.WriteDescriptorSetAccelerationStructureKHR = undefined;
 
     try testing.expectError(error.DescriptorCountMismatch, Group.accelerationWrites(
         .null_handle,
         &infos,
-        .{ .scene = gpu.DescriptorAccelerationSource{ .handles = &no_handles } },
+        .{ .scene = gpu.descriptors.AccelerationSource{ .handles = &no_handles } },
     ));
 }
 
 test "an image write carries the layout the caller states" {
-    const Group = gpu.DescriptorSets(&sampled_set);
+    const Group = gpu.descriptors.Sets(&sampled_set);
     var infos: [sampled_set.len]vk.DescriptorImageInfo = undefined;
-    const Source = gpu.DescriptorImageSource;
+    const Source = gpu.descriptors.ImageSource;
     const writes = Group.imageWrites(.null_handle, &infos, .{
         .first = Source{
             .view = @fromBackingInt(@intCast(0xa1)),

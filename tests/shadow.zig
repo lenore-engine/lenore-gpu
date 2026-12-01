@@ -4,7 +4,7 @@ const gpu = @import("lenore-gpu");
 const res = @import("lenore-resources");
 
 const testing = std.testing;
-const shadow = gpu.Shadow;
+const shadow = gpu.shadow;
 
 // A caster's pipeline is chosen from two independent facts, and the ordering
 // below is not decorative: `ShadowPass.init` fills its array by walking the two
@@ -74,7 +74,7 @@ test "a material record takes the cutoff and the factor alpha from their own fie
         .rendering = .{ .alpha_mode = .mask, .alpha_cutoff = 0.75 },
     };
 
-    const record = gpu.MaterialRecord.forMaterial(&info);
+    const record = gpu.renderer.MaterialRecord.forMaterial(&info);
     try testing.expectEqual(@as(f32, 0.75), record.mask.alpha_cutoff);
     try testing.expectEqual(@as(f32, 0.25), record.mask.factor_alpha);
     try testing.expectEqual(res.MaterialInfo.Rendering.AlphaMode.mask, record.alpha);
@@ -84,17 +84,17 @@ test "a material record takes the cutoff and the factor alpha from their own fie
     // pair separates them.
     info.rendering.alpha_cutoff = 0.25;
     info.factors.base_colour[3] = 0.75;
-    const swapped = gpu.MaterialRecord.forMaterial(&info);
+    const swapped = gpu.renderer.MaterialRecord.forMaterial(&info);
     try testing.expectEqual(@as(f32, 0.25), swapped.mask.alpha_cutoff);
     try testing.expectEqual(@as(f32, 0.75), swapped.mask.factor_alpha);
 }
 
 test "the main pass sees two modes where the bake sees three" {
     const modes = [_]res.MaterialInfo.Rendering.AlphaMode{ .@"opaque", .mask, .blend };
-    const expected = [_]gpu.PipelineMode{ .solid, .solid, .blended };
+    const expected = [_]gpu.pipeline.Mode{ .solid, .solid, .blended };
 
     for (modes, expected) |alpha, mode| {
-        const record: gpu.MaterialRecord = .{
+        const record: gpu.renderer.MaterialRecord = .{
             .alpha = alpha,
             .mask = .{ .alpha_cutoff = 0.5, .factor_alpha = 1 },
         };
@@ -126,7 +126,7 @@ test "the bake is ordered after the previous frame's sampling and before the nex
 
     // The layout the pass leaves the map in is the layout the descriptor was
     // written with, and they are named in two files.
-    try testing.expectEqual(gpu.mainPassSampledLayout, closing.new_layout);
+    try testing.expectEqual(gpu.main_pass.sampled_layout, closing.new_layout);
     try testing.expectEqual(opening.new_layout, closing.old_layout);
 
     // Depth alone. A colour aspect here names a plane the image does not have.
@@ -193,6 +193,6 @@ test "the bake's push block is the matrix then the mask, under one range for bot
 }
 
 test "shadow pipelines take depth bias from each bake" {
-    try testing.expectEqual(gpu.Pipeline.DepthBias.dynamic, shadow.depth_bias);
-    try testing.expect(std.mem.indexOfScalar(vk.DynamicState, gpu.Pipeline.dynamicStates(.{ .fixed = .{} }, shadow.depth_bias), .depth_bias) != null);
+    try testing.expectEqual(gpu.pipeline.DepthBias.dynamic, shadow.depth_bias);
+    try testing.expect(std.mem.indexOfScalar(vk.DynamicState, gpu.pipeline.dynamicStates(.{ .fixed = .{} }, shadow.depth_bias), .depth_bias) != null);
 }

@@ -3,7 +3,7 @@ const gpu = @import("lenore-gpu");
 const res = @import("lenore-resources");
 
 const testing = std.testing;
-const shading = gpu.Shading;
+const shading = gpu.shading;
 
 fn expectColour(expected: [3]f32, actual: [3]f32) !void {
     inline for (0..3) |channel|
@@ -137,7 +137,7 @@ test "the packed material lands in the lanes the surface reads" {
         },
         .rendering = .{},
     };
-    const packed_data = gpu.MaterialData.fromInfo(&info);
+    const packed_data = gpu.materials.MaterialData.fromInfo(&info);
 
     const surface = shading.Surface.fromMaterial(packed_data, neutral_samples);
     try expectColour(.{ 0.5, 0.25, 0.125 }, surface.base_colour);
@@ -154,7 +154,7 @@ test "the base colour texture multiplies the factor" {
         .factors = .{ .base_colour = .{ 0.5, 0.5, 0.5, 1 } },
         .rendering = .{},
     };
-    const packed_data = gpu.MaterialData.fromInfo(&info);
+    const packed_data = gpu.materials.MaterialData.fromInfo(&info);
 
     const surface = shading.Surface.fromMaterial(packed_data, .{
         .base_colour = .{ 0.4, 0.6, 0.8 },
@@ -170,7 +170,7 @@ test "the metallic-roughness texture multiplies factors from green and blue" {
         .factors = .{ .metallic = 0.8, .roughness = 0.5 },
         .rendering = .{},
     };
-    const packed_data = gpu.MaterialData.fromInfo(&info);
+    const packed_data = gpu.materials.MaterialData.fromInfo(&info);
 
     const surface = shading.Surface.fromMaterial(packed_data, .{
         .base_colour = @splat(1),
@@ -193,7 +193,7 @@ test "an absent metallic-roughness texture leaves both factors unchanged" {
         .factors = .{ .metallic = 0.75, .roughness = 0.375 },
         .rendering = .{},
     };
-    const surface = shading.Surface.fromMaterial(gpu.MaterialData.fromInfo(&info), .{
+    const surface = shading.Surface.fromMaterial(gpu.materials.MaterialData.fromInfo(&info), .{
         .base_colour = @splat(1),
         .metallic_roughness = .{ 0, 0, 0 },
     });
@@ -210,7 +210,7 @@ test "an absent normal texture leaves the geometric normal unchanged" {
         .rendering = .{},
     };
     const normal = shading.normalFromMaterial(
-        gpu.MaterialData.fromInfo(&info),
+        gpu.materials.MaterialData.fromInfo(&info),
         .{ 1, 0, 0 },
         .{ .normal = .{ 0, 0, 2 }, .tangent = .{ 1, 0, 0, 1 } },
     );
@@ -225,7 +225,7 @@ test "the neutral normal texel points along the geometric normal" {
         .rendering = .{},
     };
     const normal = shading.normalFromMaterial(
-        gpu.MaterialData.fromInfo(&info),
+        gpu.materials.MaterialData.fromInfo(&info),
         .{ 0.5, 0.5, 1 },
         .{ .normal = .{ 0, 0, 1 }, .tangent = .{ 1, 0, 0, 1 } },
     );
@@ -240,7 +240,7 @@ test "normal red and blue resolve through the tangent frame" {
         .rendering = .{},
     };
     const normal = shading.normalFromMaterial(
-        gpu.MaterialData.fromInfo(&info),
+        gpu.materials.MaterialData.fromInfo(&info),
         .{ 0.75, 0.5, 1 },
         .{ .normal = .{ 0, 0, 1 }, .tangent = .{ 1, 0, 0, 1 } },
     );
@@ -254,7 +254,7 @@ test "tangent handedness flips the normal map's green axis" {
         .factors = .{},
         .rendering = .{},
     };
-    const material = gpu.MaterialData.fromInfo(&info);
+    const material = gpu.materials.MaterialData.fromInfo(&info);
     const positive = shading.normalFromMaterial(
         material,
         .{ 0.5, 1, 0.5 },
@@ -278,7 +278,7 @@ test "the emissive texture multiplies the factor in linear space" {
     };
     try expectColour(
         .{ 0.1, 0.1, 0.6 },
-        shading.emissive(gpu.MaterialData.fromInfo(&info), .{ 0.2, 0.4, 0.8 }),
+        shading.emissive(gpu.materials.MaterialData.fromInfo(&info), .{ 0.2, 0.4, 0.8 }),
     );
 }
 
@@ -293,7 +293,7 @@ test "a material with only an emissive factor emits it" {
     };
     try expectColour(
         .{ 0.25, 0.5, 0.75 },
-        shading.emissive(gpu.MaterialData.fromInfo(&info), .{ 0, 0, 0 }),
+        shading.emissive(gpu.materials.MaterialData.fromInfo(&info), .{ 0, 0, 0 }),
     );
 }
 
@@ -308,7 +308,7 @@ test "another slot's texture does not suppress the emissive factor" {
     };
     try expectColour(
         .{ 1, 0, 0 },
-        shading.emissive(gpu.MaterialData.fromInfo(&info), .{ 0, 0, 0 }),
+        shading.emissive(gpu.materials.MaterialData.fromInfo(&info), .{ 0, 0, 0 }),
     );
 }
 
@@ -322,14 +322,14 @@ test "the roughness floor is applied where the material is read" {
         .factors = .{ .roughness = 0 },
         .rendering = .{},
     };
-    const packed_data = gpu.MaterialData.fromInfo(&info);
+    const packed_data = gpu.materials.MaterialData.fromInfo(&info);
 
     const floored = shading.Surface.fromMaterial(packed_data, neutral_samples);
     try testing.expectEqual(shading.min_roughness, floored.roughness);
 
     // And the floor is not a clamp that also moves a legal value.
     info.factors.roughness = 0.5;
-    const untouched = shading.Surface.fromMaterial(gpu.MaterialData.fromInfo(&info), neutral_samples);
+    const untouched = shading.Surface.fromMaterial(gpu.materials.MaterialData.fromInfo(&info), neutral_samples);
     try testing.expectApproxEqAbs(@as(f32, 0.5), untouched.roughness, 1.0e-6);
 }
 
@@ -513,7 +513,7 @@ test "a dielectric is unaffected by a metal branch it does not use" {
 // The scale on everything above, which is why these sit at the end rather than
 // with the other texture readers.
 fn occludedBy(info: *const res.MaterialInfo, sampled_red: f32) f32 {
-    return shading.occlusion(gpu.MaterialData.fromInfo(info), sampled_red);
+    return shading.occlusion(gpu.materials.MaterialData.fromInfo(info), sampled_red);
 }
 
 test "at full strength the occlusion is the sampled red channel" {

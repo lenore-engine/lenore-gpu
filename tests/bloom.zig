@@ -16,7 +16,7 @@ const chain_format: vk.Format = .r16g16b16a16_sfloat;
 // the ones the engine ships: what is under test is that a configuration carries
 // through the names it was given, and a spelling shared with the real table
 // would pass whether it did or not.
-const chain_shader: gpu.BloomShader = .{
+const chain_shader: gpu.bloom.Shader = .{
     .spirv = &.{},
     .vertex_entry = "aVertexEntry",
     .downsample_entry = "aDownsampleEntry",
@@ -26,21 +26,21 @@ const chain_shader: gpu.BloomShader = .{
 test "the chain's base is half the target, and never nothing" {
     try testing.expectEqual(
         vk.Extent2D{ .width = 960, .height = 540 },
-        gpu.bloomBaseExtent(.{ .width = 1920, .height = 1080 }),
+        gpu.bloom.baseExtent(.{ .width = 1920, .height = 1080 }),
     );
 
     // Odd extents truncate rather than round up. A level larger than half its
     // source would have the taps of the pattern land inside one texel.
     try testing.expectEqual(
         vk.Extent2D{ .width = 640, .height = 360 },
-        gpu.bloomBaseExtent(.{ .width = 1281, .height = 721 }),
+        gpu.bloom.baseExtent(.{ .width = 1281, .height = 721 }),
     );
 
     // A window one texel wide still has a chain. Zero is not an extent an image
     // can be created with.
     try testing.expectEqual(
         vk.Extent2D{ .width = 1, .height = 1 },
-        gpu.bloomBaseExtent(.{ .width = 1, .height = 1 }),
+        gpu.bloom.baseExtent(.{ .width = 1, .height = 1 }),
     );
 }
 
@@ -50,20 +50,20 @@ test "a quiet rectangle is scaled to the level and rounded inward" {
     // Even edges halve exactly.
     try testing.expectEqual(
         vk.Rect2D{ .offset = .{ .x = 10, .y = 5 }, .extent = .{ .width = 20, .height = 10 } },
-        gpu.Bloom.inward(.{ .offset = .{ .x = 20, .y = 10 }, .extent = .{ .width = 40, .height = 20 } }, half, half, level).?,
+        gpu.bloom.inward(.{ .offset = .{ .x = 20, .y = 10 }, .extent = .{ .width = 40, .height = 20 } }, half, half, level).?,
     );
     // An odd edge loses the level texel it only half covers, on either side.
     try testing.expectEqual(
         vk.Rect2D{ .offset = .{ .x = 11, .y = 6 }, .extent = .{ .width = 19, .height = 9 } },
-        gpu.Bloom.inward(.{ .offset = .{ .x = 21, .y = 11 }, .extent = .{ .width = 39, .height = 19 } }, half, half, level).?,
+        gpu.bloom.inward(.{ .offset = .{ .x = 21, .y = 11 }, .extent = .{ .width = 39, .height = 19 } }, half, half, level).?,
     );
     // Kept inside the level, and nothing where nothing is left.
     try testing.expectEqual(
         vk.Rect2D{ .offset = .{ .x = 0, .y = 40 }, .extent = .{ .width = 5, .height = 10 } },
-        gpu.Bloom.inward(.{ .offset = .{ .x = -8, .y = 80 }, .extent = .{ .width = 18, .height = 60 } }, half, half, level).?,
+        gpu.bloom.inward(.{ .offset = .{ .x = -8, .y = 80 }, .extent = .{ .width = 18, .height = 60 } }, half, half, level).?,
     );
-    try testing.expectEqual(@as(?vk.Rect2D, null), gpu.Bloom.inward(.{ .offset = .{ .x = 21, .y = 0 }, .extent = .{ .width = 1, .height = 40 } }, half, half, level));
-    try testing.expectEqual(@as(?vk.Rect2D, null), gpu.Bloom.inward(.{ .offset = .{ .x = 300, .y = 0 }, .extent = .{ .width = 10, .height = 10 } }, half, half, level));
+    try testing.expectEqual(@as(?vk.Rect2D, null), gpu.bloom.inward(.{ .offset = .{ .x = 21, .y = 0 }, .extent = .{ .width = 1, .height = 40 } }, half, half, level));
+    try testing.expectEqual(@as(?vk.Rect2D, null), gpu.bloom.inward(.{ .offset = .{ .x = 300, .y = 0 }, .extent = .{ .width = 10, .height = 10 } }, half, half, level));
 }
 
 test "the chain stops where a level would fall under eight texels" {
@@ -78,20 +78,20 @@ test "the chain stops where a level would fall under eight texels" {
     };
 
     for (bases) |base| {
-        const depth = gpu.bloomChainDepth(base);
+        const depth = gpu.bloom.chainDepth(base);
         try testing.expect(depth >= 1);
-        try testing.expect(depth <= gpu.bloom_max_levels);
+        try testing.expect(depth <= gpu.bloom.max_levels);
 
         const deepest = depth - 1;
         if (deepest > 0) {
-            try testing.expect(gpu.mipExtent(base.width, deepest) >= 8);
-            try testing.expect(gpu.mipExtent(base.height, deepest) >= 8);
+            try testing.expect(gpu.image.mipExtent(base.width, deepest) >= 8);
+            try testing.expect(gpu.image.mipExtent(base.height, deepest) >= 8);
         }
-        if (depth < gpu.bloom_max_levels) {
+        if (depth < gpu.bloom.max_levels) {
             const beyond = depth;
             try testing.expect(
-                gpu.mipExtent(base.width, beyond) < 8 or
-                    gpu.mipExtent(base.height, beyond) < 8,
+                gpu.image.mipExtent(base.width, beyond) < 8 or
+                    gpu.image.mipExtent(base.height, beyond) < 8,
             );
         }
     }
@@ -100,15 +100,15 @@ test "the chain stops where a level would fall under eight texels" {
 test "a base too small to reduce is a chain of one level" {
     // Not an empty chain and not an error. The extract step still runs, the
     // upsample has nothing to do, and the post pass reads what the extract left.
-    try testing.expectEqual(@as(u32, 1), gpu.bloomChainDepth(.{ .width = 8, .height = 4 }));
-    try testing.expectEqual(@as(u32, 1), gpu.bloomChainDepth(.{ .width = 1, .height = 1 }));
+    try testing.expectEqual(@as(u32, 1), gpu.bloom.chainDepth(.{ .width = 8, .height = 4 }));
+    try testing.expectEqual(@as(u32, 1), gpu.bloom.chainDepth(.{ .width = 1, .height = 1 }));
 }
 
 test "the deepest chain is bounded by the level cap" {
     // A base larger than any device permits still stops at the cap, so the view
     // array the pass carries is never overrun.
     const huge: vk.Extent2D = .{ .width = 65536, .height = 65536 };
-    try testing.expectEqual(gpu.bloom_max_levels, gpu.bloomChainDepth(huge));
+    try testing.expectEqual(gpu.bloom.max_levels, gpu.bloom.chainDepth(huge));
 }
 
 test "the composite normalizes the series the upsample generates" {
@@ -116,10 +116,10 @@ test "the composite normalizes the series the upsample generates" {
     // multiplied by scatter to the k, so a uniformly bright field summed over
     // the chain and scaled by the composite comes back at the intensity asked
     // for, whatever depth the window allowed.
-    const settings: gpu.BloomSettings = .{ .scatter = 0.7, .intensity = 0.3 };
+    const settings: gpu.bloom.Settings = .{ .scatter = 0.7, .intensity = 0.3 };
 
-    for ([_]u32{ 1, 2, 5, 7, gpu.bloom_max_levels }) |levels| {
-        const look = try gpu.bloomResolve(settings, levels);
+    for ([_]u32{ 1, 2, 5, 7, gpu.bloom.max_levels }) |levels| {
+        const look = try gpu.bloom.resolve(settings, levels);
 
         var summed: f32 = 0;
         var level: u32 = 0;
@@ -134,45 +134,45 @@ test "a scatter of zero leaves the finest level alone" {
     // Nothing carries upward, so the composite is the intensity itself. This is
     // the boundary the series expression has to survive: its numerator and its
     // denominator are both one there.
-    const look = try gpu.bloomResolve(.{ .scatter = 0, .intensity = 0.5 }, 6);
+    const look = try gpu.bloom.resolve(.{ .scatter = 0, .intensity = 0.5 }, 6);
     try testing.expectApproxEqRel(@as(f32, 0.5), look.composite, 1e-6);
 }
 
 test "resolve rejects every look the shader cannot evaluate" {
-    const base: gpu.BloomSettings = .{};
+    const base: gpu.bloom.Settings = .{};
 
     var knee = base;
     // Zero collapses the ramp onto a step, which smoothstep answers by dividing
     // by the span.
     knee.knee = 0;
-    try testing.expectError(error.InvalidKnee, gpu.bloomResolve(knee, 4));
+    try testing.expectError(error.InvalidKnee, gpu.bloom.resolve(knee, 4));
 
     var scatter = base;
     // One does not decay, and the series it sums is zero over zero.
     scatter.scatter = 1;
-    try testing.expectError(error.InvalidScatter, gpu.bloomResolve(scatter, 4));
+    try testing.expectError(error.InvalidScatter, gpu.bloom.resolve(scatter, 4));
 
     var negative_scatter = base;
     negative_scatter.scatter = -0.1;
-    try testing.expectError(error.InvalidScatter, gpu.bloomResolve(negative_scatter, 4));
+    try testing.expectError(error.InvalidScatter, gpu.bloom.resolve(negative_scatter, 4));
 
     var threshold = base;
     threshold.threshold = -1;
-    try testing.expectError(error.InvalidThreshold, gpu.bloomResolve(threshold, 4));
+    try testing.expectError(error.InvalidThreshold, gpu.bloom.resolve(threshold, 4));
 
     var minimum = base;
     // A contribution floor is a fraction, so above one it would amplify rather
     // than pass through.
     minimum.minimum = 1.5;
-    try testing.expectError(error.InvalidMinimum, gpu.bloomResolve(minimum, 4));
+    try testing.expectError(error.InvalidMinimum, gpu.bloom.resolve(minimum, 4));
 
     var intensity = base;
     intensity.intensity = std.math.nan(f32);
-    try testing.expectError(error.InvalidIntensity, gpu.bloomResolve(intensity, 4));
+    try testing.expectError(error.InvalidIntensity, gpu.bloom.resolve(intensity, 4));
 
     var knee_infinite = base;
     knee_infinite.knee = std.math.inf(f32);
-    try testing.expectError(error.InvalidKnee, gpu.bloomResolve(knee_infinite, 4));
+    try testing.expectError(error.InvalidKnee, gpu.bloom.resolve(knee_infinite, 4));
 }
 
 test "the defaults are the look the reference picture was read for" {
@@ -180,10 +180,10 @@ test "the defaults are the look the reference picture was read for" {
     // peaks at 0.9 and carries no halo, and whose second peaks at 1.8 and
     // carries a faint one. A threshold at or below 0.9 would put a halo on the
     // first; a ramp ending at or below 1.8 would give the second a full one.
-    const defaults: gpu.BloomSettings = .{};
+    const defaults: gpu.bloom.Settings = .{};
     try testing.expect(defaults.threshold > 0.9);
     try testing.expect(defaults.threshold + defaults.knee > 1.8);
-    _ = try gpu.bloomResolve(defaults, 7);
+    _ = try gpu.bloom.resolve(defaults, 7);
 }
 
 test "the push block matches the layout slangc reported" {
@@ -192,7 +192,7 @@ test "the push block matches the layout slangc reported" {
     // a field reordered here is caught without a device; holding a shader
     // against them needs the compiler's account of it, which is the job of
     // whatever supplies the words.
-    const Push = gpu.BloomPushConstants;
+    const Push = gpu.bloom.PushConstants;
     try testing.expectEqual(@as(usize, 0), @offsetOf(Push, "source_texel"));
     try testing.expectEqual(@as(usize, 8), @offsetOf(Push, "exposure"));
     try testing.expectEqual(@as(usize, 12), @offsetOf(Push, "threshold"));
@@ -204,9 +204,9 @@ test "the push block matches the layout slangc reported" {
 }
 
 test "the push range covers the block, in the stage that reads it" {
-    const range = gpu.bloomPushConstantRange;
+    const range = gpu.bloom.push_constant_range;
     try testing.expectEqual(@as(u32, 0), range.offset);
-    try testing.expectEqual(@as(u32, @sizeOf(gpu.BloomPushConstants)), range.size);
+    try testing.expectEqual(@as(u32, @sizeOf(gpu.bloom.PushConstants)), range.size);
     try testing.expect(range.stage_flags.fragment_bit);
     // Only the fragment stage reads it. The vertex stage generates its three
     // positions from the index and touches nothing in the block.
@@ -214,26 +214,26 @@ test "the push range covers the block, in the stage that reads it" {
 }
 
 test "the tap spacing is one over the level being read" {
-    const texel = gpu.bloomTexelSize(.{ .width = 960, .height = 540 });
+    const texel = gpu.bloom.texelSize(.{ .width = 960, .height = 540 });
     try testing.expectApproxEqRel(@as(f32, 1.0 / 960.0), texel[0], 1e-6);
     try testing.expectApproxEqRel(@as(f32, 1.0 / 540.0), texel[1], 1e-6);
 }
 
 test "the chain declares one sampled binding, in the fragment stage" {
-    try testing.expectEqual(@as(usize, 1), gpu.bloom_bindings.len);
-    try testing.expectEqual(@as(u32, 0), gpu.bloom_bindings[0].slot);
-    try testing.expectEqual(vk.DescriptorType.combined_image_sampler, gpu.bloom_bindings[0].kind);
-    try testing.expect(gpu.bloom_bindings[0].stages.fragment_bit);
+    try testing.expectEqual(@as(usize, 1), gpu.bloom.bindings.len);
+    try testing.expectEqual(@as(u32, 0), gpu.bloom.bindings[0].slot);
+    try testing.expectEqual(vk.DescriptorType.combined_image_sampler, gpu.bloom.bindings[0].kind);
+    try testing.expect(gpu.bloom.bindings[0].stages.fragment_bit);
 }
 
 test "the two directions differ in the fragment stage and in nothing else" {
-    const down = gpu.Bloom.downConfig(any_layout, any_module, chain_shader, chain_format);
-    const up = gpu.Bloom.upConfig(any_layout, any_module, chain_shader, chain_format);
+    const down = gpu.bloom.downConfig(any_layout, any_module, chain_shader, chain_format);
+    const up = gpu.bloom.upConfig(any_layout, any_module, chain_shader, chain_format);
 
     // The upsample adds onto what the downsample left in the level. The
     // downsample writes every texel of its target and replaces it.
-    try testing.expectEqual(gpu.PipelineMode.solid, down.mode);
-    try testing.expectEqual(gpu.PipelineMode.additive, up.mode);
+    try testing.expectEqual(gpu.pipeline.Mode.solid, down.mode);
+    try testing.expectEqual(gpu.pipeline.Mode.additive, up.mode);
 
     // Neither reads a vertex buffer, and neither culls: a covering triangle has
     // no back to face away.
@@ -272,7 +272,7 @@ test "the two directions differ in the fragment stage and in nothing else" {
 }
 
 test "the additive mode sums the source into the destination and reads no alpha" {
-    const blend = gpu.pipelineBlendAttachment(.additive);
+    const blend = gpu.pipeline.blendAttachment(.additive);
     try testing.expectEqual(vk.Bool32.true, blend.blend_enable);
     try testing.expectEqual(vk.BlendFactor.one, blend.src_color_blend_factor);
     try testing.expectEqual(vk.BlendFactor.one, blend.dst_color_blend_factor);
@@ -286,7 +286,7 @@ test "the additive mode sums the source into the destination and reads no alpha"
 }
 
 test "the additive mode has no depth behaviour to inherit" {
-    const depth = gpu.pipelineDepthStencilState(.additive, .reversed);
+    const depth = gpu.pipeline.depthStencilState(.additive, .reversed);
     try testing.expectEqual(vk.Bool32.false, depth.depth_test_enable);
     try testing.expectEqual(vk.Bool32.false, depth.depth_write_enable);
 }
@@ -295,12 +295,12 @@ test "every level barrier names its own level" {
     // One image and one level in flight at a time. A barrier covering the whole
     // chain would transition the level being sampled beside the one being
     // written, which is the hazard the chain is walked level by level to avoid.
-    for ([_]gpu.BloomLevelTransition{
+    for ([_]gpu.bloom.LevelTransition{
         .discard_to_attachment,
         .attachment_to_sampled,
         .sampled_to_attachment,
     }) |transition| {
-        const barrier = gpu.bloomLevelBarrier(any_image, 3, transition);
+        const barrier = gpu.bloom.levelBarrierFor(any_image, 3, transition);
         try testing.expectEqual(@as(u32, 3), barrier.subresource_range.base_mip_level);
         try testing.expectEqual(@as(u32, 1), barrier.subresource_range.level_count);
         try testing.expectEqual(@as(u32, 1), barrier.subresource_range.layer_count);
@@ -311,7 +311,7 @@ test "every level barrier names its own level" {
 }
 
 test "the first write of a level discards it and waits on last frame" {
-    const barrier = gpu.bloomLevelBarrier(any_image, 0, .discard_to_attachment);
+    const barrier = gpu.bloom.levelBarrierFor(any_image, 0, .discard_to_attachment);
 
     // One chain serves every frame in flight, so this write follows the previous
     // frame's read of the same level and its write of it. The read needs the
@@ -331,7 +331,7 @@ test "the first write of a level discards it and waits on last frame" {
 }
 
 test "a written level is handed to the sampler that reads it next" {
-    const barrier = gpu.bloomLevelBarrier(any_image, 2, .attachment_to_sampled);
+    const barrier = gpu.bloom.levelBarrierFor(any_image, 2, .attachment_to_sampled);
     try testing.expect(barrier.src_stage_mask.color_attachment_output_bit);
     try testing.expect(barrier.src_access_mask.color_attachment_write_bit);
     try testing.expect(barrier.dst_stage_mask.fragment_shader_bit);
@@ -340,11 +340,11 @@ test "a written level is handed to the sampler that reads it next" {
 
     // The layout the main pass leaves its own target in, named once so that a
     // descriptor declaring it and a barrier producing it cannot differ.
-    try testing.expectEqual(gpu.mainPassSampledLayout, barrier.new_layout);
+    try testing.expectEqual(gpu.main_pass.sampled_layout, barrier.new_layout);
 }
 
 test "the upsample's target is readable by the blend that composites onto it" {
-    const barrier = gpu.bloomLevelBarrier(any_image, 1, .sampled_to_attachment);
+    const barrier = gpu.bloom.levelBarrierFor(any_image, 1, .sampled_to_attachment);
 
     // A write after the read the downsample above made of this level, so the
     // source scope is execution only.
@@ -357,6 +357,6 @@ test "the upsample's target is readable by the blend that composites onto it" {
     try testing.expect(barrier.dst_access_mask.color_attachment_read_bit);
     try testing.expect(barrier.dst_access_mask.color_attachment_write_bit);
 
-    try testing.expectEqual(gpu.mainPassSampledLayout, barrier.old_layout);
+    try testing.expectEqual(gpu.main_pass.sampled_layout, barrier.old_layout);
     try testing.expectEqual(vk.ImageLayout.color_attachment_optimal, barrier.new_layout);
 }

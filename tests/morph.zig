@@ -5,23 +5,23 @@ const gpu = @import("lenore-gpu");
 const testing = std.testing;
 
 test "a mesh is covered by whole groups, rounded up" {
-    const size = gpu.morphGroupSize;
+    const size = gpu.morph.group_size;
 
     // An exact multiple takes no extra group, and one vertex past it takes one.
     // Rounding down instead leaves the tail of the mesh at its bind shape, which
     // reads as a partly animated model rather than as an error.
-    try testing.expectEqual(@as(u32, 1), gpu.morphGroupsFor(size));
-    try testing.expectEqual(@as(u32, 2), gpu.morphGroupsFor(size + 1));
-    try testing.expectEqual(@as(u32, 2), gpu.morphGroupsFor(size * 2));
-    try testing.expectEqual(@as(u32, 3), gpu.morphGroupsFor(size * 2 + 1));
+    try testing.expectEqual(@as(u32, 1), gpu.morph.groupsFor(size));
+    try testing.expectEqual(@as(u32, 2), gpu.morph.groupsFor(size + 1));
+    try testing.expectEqual(@as(u32, 2), gpu.morph.groupsFor(size * 2));
+    try testing.expectEqual(@as(u32, 3), gpu.morph.groupsFor(size * 2 + 1));
 
     // One vertex is one group, not none.
-    try testing.expectEqual(@as(u32, 1), gpu.morphGroupsFor(1));
+    try testing.expectEqual(@as(u32, 1), gpu.morph.groupsFor(1));
 
     // The property both cases above are instances of: every vertex is covered,
     // and never by more than one group's worth of slack.
     for ([_]u32{ 1, 2, 63, 64, 65, 1504, 944_100 }) |count| {
-        const groups = gpu.morphGroupsFor(count);
+        const groups = gpu.morph.groupsFor(count);
         const covered = groups * size;
         try testing.expect(covered >= count);
         try testing.expect(covered - count < size);
@@ -29,25 +29,25 @@ test "a mesh is covered by whole groups, rounded up" {
 }
 
 test "a destination too large for its own index is refused" {
-    try testing.expectEqual(@as(u32, 6), try gpu.morphDestinationElements(2, 3));
+    try testing.expectEqual(@as(u32, 6), try gpu.morph.destinationElements(2, 3));
 
     // The mesh is bounded by a u32 vertex count and the destination holds one
     // copy per frame in flight, so the product is what can leave the range the
     // push constant addressing it has.
     const highest = std.math.maxInt(u32);
-    try testing.expectEqual(highest, try gpu.morphDestinationElements(1, highest));
+    try testing.expectEqual(highest, try gpu.morph.destinationElements(1, highest));
     try testing.expectError(
         error.DestinationTooLarge,
-        gpu.morphDestinationElements(2, highest),
+        gpu.morph.destinationElements(2, highest),
     );
     try testing.expectError(
         error.DestinationTooLarge,
-        gpu.morphDestinationElements(std.math.maxInt(usize), 2),
+        gpu.morph.destinationElements(std.math.maxInt(usize), 2),
     );
 }
 
 test "the prepass barrier releases to the vertex fetch, not to a shader" {
-    const released = gpu.morphDependency();
+    const released = gpu.morph.dependency();
 
     try testing.expect(released.src_stage.compute_shader_bit);
     try testing.expect(released.src_access.shader_storage_write_bit);
@@ -68,7 +68,7 @@ test "exactly one binding of the prepass set is dynamic" {
     // rather than hand the weights the other one's offset.
     var dynamic: usize = 0;
     var dynamic_slot: u32 = 0;
-    for (gpu.morph_bindings) |binding| {
+    for (gpu.morph.bindings) |binding| {
         try testing.expect(binding.stages.compute_bit);
         switch (binding.kind) {
             .storage_buffer_dynamic, .uniform_buffer_dynamic => {
@@ -87,12 +87,12 @@ test "the push block is the size the range declares" {
     // A range shorter than the block leaves the tail unwritten, and the shader
     // reads it as whatever the last pipeline pushed.
     try testing.expectEqual(
-        @as(u32, @sizeOf(gpu.MorphPushConstants)),
-        gpu.morphPushConstantRange.size,
+        @as(u32, @sizeOf(gpu.morph.PushConstants)),
+        gpu.morph.push_constant_range.size,
     );
-    try testing.expectEqual(@as(u32, 0), gpu.morphPushConstantRange.offset);
-    try testing.expect(gpu.morphPushConstantRange.stage_flags.compute_bit);
-    try testing.expect(!gpu.morphPushConstantRange.stage_flags.vertex_bit);
+    try testing.expectEqual(@as(u32, 0), gpu.morph.push_constant_range.offset);
+    try testing.expect(gpu.morph.push_constant_range.stage_flags.compute_bit);
+    try testing.expect(!gpu.morph.push_constant_range.stage_flags.vertex_bit);
 }
 
 test "weights are reserved end to end and the bound is the slot" {
@@ -102,7 +102,7 @@ test "weights are reserved end to end and the bound is the slot" {
     var used: usize = 0;
     var bases: [3]u32 = undefined;
     for ([_]u32{ 2, 1, 3 }, &bases) |targets, *base| {
-        const reserved = try gpu.morphReserveWeights(6, used, targets);
+        const reserved = try gpu.morph.reserveWeights(6, used, targets);
         base.* = reserved.base;
         used = reserved.used;
     }
@@ -112,38 +112,38 @@ test "weights are reserved end to end and the bound is the slot" {
     // Exactly full is not an error, and one past it is.
     try testing.expectError(
         error.WeightCapacityExceeded,
-        gpu.morphReserveWeights(6, used, 1),
+        gpu.morph.reserveWeights(6, used, 1),
     );
     try testing.expectError(
         error.WeightCapacityExceeded,
-        gpu.morphReserveWeights(4, 2, 3),
+        gpu.morph.reserveWeights(4, 2, 3),
     );
     // A pass built with no weight capacity registers nothing rather than
     // reserving from an empty slot.
     try testing.expectError(
         error.WeightCapacityExceeded,
-        gpu.morphReserveWeights(0, 0, 1),
+        gpu.morph.reserveWeights(0, 0, 1),
     );
     try testing.expectError(
         error.WeightCapacityExceeded,
-        gpu.morphReserveWeights(2, 2, std.math.maxInt(u32)),
+        gpu.morph.reserveWeights(2, 2, std.math.maxInt(u32)),
     );
 }
 
 test "a registration answers to the descriptor set count" {
-    try gpu.morphValidateRegistration(0, 1);
-    try gpu.morphValidateRegistration(3, 4);
-    try testing.expectError(error.MeshCapacityExceeded, gpu.morphValidateRegistration(4, 4));
-    try testing.expectError(error.MeshCapacityExceeded, gpu.morphValidateRegistration(0, 0));
+    try gpu.morph.validateRegistration(0, 1);
+    try gpu.morph.validateRegistration(3, 4);
+    try testing.expectError(error.MeshCapacityExceeded, gpu.morph.validateRegistration(4, 4));
+    try testing.expectError(error.MeshCapacityExceeded, gpu.morph.validateRegistration(0, 0));
 }
 
 test "a weight array of the wrong length is refused" {
-    try gpu.morphValidateWeightCount(2, 2);
+    try gpu.morph.validateWeightCount(2, 2);
     // Both directions: too few leaves the tail as another mesh wrote it, and too
     // many is a caller that thinks this mesh has targets it does not.
-    try testing.expectError(error.WeightCountMismatch, gpu.morphValidateWeightCount(2, 1));
-    try testing.expectError(error.WeightCountMismatch, gpu.morphValidateWeightCount(2, 3));
-    try testing.expectError(error.WeightCountMismatch, gpu.morphValidateWeightCount(1, 0));
+    try testing.expectError(error.WeightCountMismatch, gpu.morph.validateWeightCount(2, 1));
+    try testing.expectError(error.WeightCountMismatch, gpu.morph.validateWeightCount(2, 3));
+    try testing.expectError(error.WeightCountMismatch, gpu.morph.validateWeightCount(1, 0));
 }
 
 test "a batch with no prepass output fetches the mesh's own vertices" {
@@ -155,7 +155,7 @@ test "a batch with no prepass output fetches the mesh's own vertices" {
     var mesh: gpu.Mesh = undefined;
     mesh.vertex_buffer.handle = @fromBackingInt(@intCast(0xf00d));
 
-    const own = gpu.batchVertexSource(.{
+    const own = gpu.renderer.batchVertexSource(.{
         .mesh = &mesh,
         .material_index = 0,
         .cull_mode = .{},
@@ -166,7 +166,7 @@ test "a batch with no prepass output fetches the mesh's own vertices" {
     try testing.expectEqual(mesh.vertex_buffer.handle, own.handle);
     try testing.expectEqual(@as(u64, 0), own.offset);
 
-    const substituted = gpu.batchVertexSource(.{
+    const substituted = gpu.renderer.batchVertexSource(.{
         .mesh = &mesh,
         .material_index = 0,
         .cull_mode = .{},
@@ -185,11 +185,11 @@ test "only a morphed mesh's vertex buffer is also a storage buffer" {
     // surfaces as the layer refusing the descriptor write at registration, on a
     // model that has morph targets, which is the one case a static scene never
     // reaches.
-    const plain = gpu.meshVertexUsage(0);
+    const plain = gpu.mesh.vertexUsage(0);
     try testing.expect(plain.vertex_buffer_bit);
     try testing.expect(!plain.storage_buffer_bit);
 
-    const morphed = gpu.meshVertexUsage(2);
+    const morphed = gpu.mesh.vertexUsage(2);
     try testing.expect(morphed.vertex_buffer_bit);
     try testing.expect(morphed.storage_buffer_bit);
 }

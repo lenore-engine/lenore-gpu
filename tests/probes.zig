@@ -2,7 +2,7 @@ const std = @import("std");
 const gpu = @import("lenore-gpu");
 
 const testing = std.testing;
-const probes = gpu.Probes;
+const probes = gpu.probes;
 
 // Measured against the compiler's reflection of probes.slang in the umbrella's
 // shader_reflection.zig; restated here so a change fails without the shader.
@@ -134,7 +134,7 @@ test "full progress finishes the integer total even beyond float integer precisi
 
 test "recorded work cannot be promoted before its frame completes" {
     // These methods operate only on host policy; no device is initialized.
-    var field: gpu.ProbeField = undefined;
+    var field: gpu.probes.ProbeField = undefined;
     field.roles = .{};
     field.prepared_updates = 64;
     field.preparation = .recording;
@@ -156,7 +156,7 @@ test "recorded work cannot be promoted before its frame completes" {
 
 test "abandon discards preparation without rotating the settled keys" {
     inline for (.{ .recording, .submitted, .ready, .idle }) |state| {
-        var field: gpu.ProbeField = undefined;
+        var field: gpu.probes.ProbeField = undefined;
         field.roles = .{};
         const before = field.roles;
         field.preparation = state;
